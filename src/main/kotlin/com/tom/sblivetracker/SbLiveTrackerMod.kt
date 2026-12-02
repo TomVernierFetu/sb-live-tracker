@@ -14,9 +14,10 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.network.chat.Component
 
 object SbLiveTrackerMod : ClientModInitializer {
-    private enum class PendingScreen { NONE, MAIN, CONFIG, CHESTS }
+    private enum class PendingScreen { NONE, MAIN, CONFIG, CHESTS, RECIPES }
 
     private var pendingScreen = PendingScreen.NONE
+    private var pendingRecipeQuery = ""
 
     override fun onInitializeClient() {
         runCatching { TrackerConfig.load() }
@@ -26,14 +27,18 @@ object SbLiveTrackerMod : ClientModInitializer {
         val collector = StateCollector(writer, chatTracker)
         val islandChests = IslandChestTracker(writer, collector)
         val storages = StorageTracker(writer)
+        val recipes = RecipeTracker(writer, collector, islandChests, storages)
         runCatching { islandChests.loadExisting() }
         islandChests.registerEvents()
         runCatching { storages.loadExisting() }
-        TrackerScreens.bind(chatTracker, collector, islandChests, storages)
+        runCatching { recipes.loadPinned() }
+        recipes.registerHud()
+        TrackerScreens.bind(chatTracker, collector, islandChests, storages, recipes)
 
-        // Verification asynchrone apres initialisation complete de Fabric/ressources
+        // Verification asynchrone et chargement des recettes NEU apres initialisation complete de Fabric
         ClientLifecycleEvents.CLIENT_STARTED.register {
             AutoUpdater.checkAsync()
+            recipes.loadRecipesAsync()
         }
 
         // Lecture throttlee du client sans bloquer le rendu + ouverture differee du menu
@@ -50,6 +55,12 @@ object SbLiveTrackerMod : ClientModInitializer {
                 PendingScreen.CHESTS -> {
                     pendingScreen = PendingScreen.NONE
                     TrackerScreens.createChestsScreen(null)?.let { mc.gui.setScreen(it) }
+                }
+                PendingScreen.RECIPES -> {
+                    pendingScreen = PendingScreen.NONE
+                    val q = pendingRecipeQuery
+                    pendingRecipeQuery = ""
+                    TrackerScreens.createRecipesScreen(null, q)?.let { mc.gui.setScreen(it) }
                 }
                 PendingScreen.NONE -> Unit
             }
@@ -171,6 +182,27 @@ object SbLiveTrackerMod : ClientModInitializer {
                     })
                     .then(ClientCommands.literal("ae2").executes {
                         pendingScreen = PendingScreen.CHESTS
+                        1
+                    })
+                    .then(
+                        ClientCommands.literal("recipes")
+                            .executes {
+                                pendingRecipeQuery = ""
+                                pendingScreen = PendingScreen.RECIPES
+                                1
+                            }
+                            .then(
+                                ClientCommands.argument("query", StringArgumentType.greedyString())
+                                    .executes { ctx ->
+                                        pendingRecipeQuery = StringArgumentType.getString(ctx, "query")
+                                        pendingScreen = PendingScreen.RECIPES
+                                        1
+                                    }
+                            )
+                    )
+                    .then(ClientCommands.literal("craft").executes {
+                        pendingRecipeQuery = ""
+                        pendingScreen = PendingScreen.RECIPES
                         1
                     })
                     .then(

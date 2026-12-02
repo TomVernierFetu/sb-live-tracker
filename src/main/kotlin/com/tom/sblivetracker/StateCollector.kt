@@ -110,6 +110,12 @@ class StateCollector(
     @Volatile
     private var cachedZone: String = ""
 
+    // Indique rapidement si le joueur est sur Hypixel SkyBlock
+    fun isOnSkyblock(mc: Minecraft): Boolean {
+        val level = mc.level ?: return false
+        return level.scoreboard.getDisplayObjective(DisplaySlot.SIDEBAR)?.name == "SBScoreboard"
+    }
+
     // Indique rapidement si le joueur est sur son ile privee Hypixel SkyBlock
     fun isOnPrivateIsland(mc: Minecraft): Boolean {
         val level = mc.level ?: return false

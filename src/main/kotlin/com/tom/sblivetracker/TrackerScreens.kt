@@ -7,6 +7,7 @@ import com.tom.sblivetracker.ui.IslandChestsScreen
 import com.tom.sblivetracker.ui.ModConfigScreen
 import com.tom.sblivetracker.ui.ModMainScreen
 import com.tom.sblivetracker.ui.ModUiMeta
+import com.tom.sblivetracker.ui.RecipesScreen
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
@@ -24,16 +25,21 @@ object TrackerScreens {
     @Volatile
     private var storagesRef: StorageTracker? = null
 
+    @Volatile
+    private var recipesRef: RecipeTracker? = null
+
     fun bind(
         chatTracker: ChatTracker,
         collector: StateCollector,
         islandChests: IslandChestTracker,
-        storages: StorageTracker
+        storages: StorageTracker,
+        recipes: RecipeTracker
     ) {
         chatTrackerRef = chatTracker
         collectorRef = collector
         islandChestsRef = islandChests
         storagesRef = storages
+        recipesRef = recipes
     }
 
     private val meta = ModUiMeta(
@@ -44,7 +50,8 @@ object TrackerScreens {
         configTarget = "sb-live-tracker",
         tips = listOf(
             "Type /sbtracker for this menu or /sbtracker config to jump straight to settings.",
-            "Type /sbtracker storage (or /sbtracker chests) to open the unified Storage terminal.",
+            "Type /sbtracker storage (or /sbtracker chests) to open the unified Storage UI.",
+            "Type /sbtracker recipes (or /sbtracker craft) to plan SkyBlock & Forge recipes.",
             "Type /sbtracker scan on your Private Island to highlight unscanned chests in red.",
             "Type /sbtracker status to print your live powder & chest session rates in chat."
         ),
@@ -62,6 +69,13 @@ object TrackerScreens {
         val tracker = islandChestsRef ?: return null
         val storages = storagesRef ?: return null
         return IslandChestsScreen(parent, tracker, storages)
+    }
+
+    fun createRecipesScreen(parent: Screen?, query: String = ""): Screen? {
+        val recipes = recipesRef ?: return null
+        val tracker = islandChestsRef ?: return null
+        val storages = storagesRef ?: return null
+        return RecipesScreen(parent, recipes, tracker, storages, query)
     }
 
     fun createConfigScreen(parent: Screen?): Screen {
@@ -165,6 +179,25 @@ object TrackerScreens {
                                         val mc = Minecraft.getInstance()
                                         createChestsScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
                                     }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Open Recipe Tracker",
+                                    description = "Browse SkyBlock Crafting & Forge recipes and track missing ingredients against all your storage.",
+                                    buttonLabel = { "Open" },
+                                    onPress = {
+                                        val mc = Minecraft.getInstance()
+                                        createRecipesScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
+                                    }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Pinned Recipe HUD",
+                                    description = "Display your pinned craft recipe and live missing materials on screen while playing.",
+                                    getter = { TrackerConfig.data.showRecipeHud },
+                                    setter = { TrackerConfig.data.showRecipeHud = it }
                                 )
                             ),
                             ConfigNode.Option(

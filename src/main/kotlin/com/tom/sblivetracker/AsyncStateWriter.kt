@@ -25,6 +25,7 @@ class AsyncStateWriter(private val baseDir: Path) {
     private val islandChestsFile: Path = baseDir.resolve("island_chests.json")
     private val storagesFile: Path = baseDir.resolve("storages.json")
     private val iconsFile: Path = baseDir.resolve("icons.json")
+    private val trackedRecipesFile: Path = baseDir.resolve("tracked_recipes.json")
     private val eventsFile: Path = baseDir.resolve("events.jsonl")
 
     private val recentEvents = ArrayDeque<String>(MAX_EVENTS)
@@ -162,6 +163,41 @@ class AsyncStateWriter(private val baseDir: Path) {
             runCatching {
                 ensureDir()
                 writeAtomic(iconsFile, compactGson.toJson(copy))
+            }
+        }
+    }
+
+    // Charge les recettes epinglees au demarrage
+    fun loadTrackedRecipes(): TrackedRecipesSnapshot {
+        if (!Files.exists(trackedRecipesFile)) return TrackedRecipesSnapshot()
+        return runCatching {
+            val raw = Files.readString(trackedRecipesFile, StandardCharsets.UTF_8)
+            parseTrackedRecipes(raw) ?: run {
+                backupCorruptFile(trackedRecipesFile)
+                TrackedRecipesSnapshot()
+            }
+        }.getOrElse {
+            backupCorruptFile(trackedRecipesFile)
+            TrackedRecipesSnapshot()
+        }
+    }
+
+    @Suppress("USELESS_ELVIS")
+    internal fun parseTrackedRecipes(raw: String): TrackedRecipesSnapshot? = runCatching {
+        val parsed = gson.fromJson(raw, TrackedRecipesSnapshot::class.java) ?: return null
+        val cleanPins = (parsed.pinned ?: emptyList()).mapNotNull { pin ->
+            val id = pin.skyblockId ?: ""
+            if (id.isBlank()) null else PinnedRecipeEntry(id, pin.amount.coerceIn(1, 999))
+        }
+        TrackedRecipesSnapshot(schemaVersion = 1, pinned = cleanPins)
+    }.getOrNull()
+
+    fun submitTrackedRecipes(snapshot: TrackedRecipesSnapshot) {
+        val copy = TrackedRecipesSnapshot(schemaVersion = 1, pinned = snapshot.pinned.toList())
+        executor.execute {
+            runCatching {
+                ensureDir()
+                writeAtomic(trackedRecipesFile, gson.toJson(copy))
             }
         }
     }

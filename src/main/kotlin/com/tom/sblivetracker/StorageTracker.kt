@@ -97,7 +97,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         val amount: Int
     )
 
-    private val sbApiDir: Path = FabricLoader.getInstance().configDir.resolve("skyblockapi")
+    private val sbApiDir: Path by lazy { FabricLoader.getInstance().configDir.resolve("skyblockapi") }
     private val capturedStorages = LinkedHashMap<String, CapturedStorageContainer>()
     private var activeSession: ActiveStorageSession? = null
 

@@ -17,6 +17,7 @@ data class TrackerConfigData(
     var trackIslandChests: Boolean = true,
     var trackStorages: Boolean = true,
     var highlightFoundChests: Boolean = true,
+    var showRecipeHud: Boolean = true,
     var updateChannel: String = "stable"
 )
 
@@ -66,6 +67,7 @@ object TrackerConfig {
             trackIslandChests = loaded.trackIslandChests,
             trackStorages = loaded.trackStorages,
             highlightFoundChests = loaded.highlightFoundChests,
+            showRecipeHud = loaded.showRecipeHud,
             updateChannel = if (channel.isNullOrBlank()) "stable" else channel
         )
     }
