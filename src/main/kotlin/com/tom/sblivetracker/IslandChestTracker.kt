@@ -48,7 +48,17 @@ data class IslandItemTotal(
     val skyblockId: String,
     val name: String,
     val totalCount: Int,
-    val chests: List<IslandItemChestRef>
+    val chests: List<IslandItemChestRef>,
+    val sampleLore: List<String> = emptyList()
+)
+
+data class GroupedChestItem(
+    val groupKey: String,
+    val skyblockId: String,
+    val name: String,
+    val totalCount: Int,
+    val stackCount: Int,
+    val sampleLore: List<String> = emptyList()
 )
 
 data class IslandChestsSnapshot(
@@ -153,7 +163,10 @@ class IslandChestTracker(
         val loaded = writer.loadIslandChests() ?: return
         chests.clear()
         chests.putAll(loaded.chests)
-        latestSnapshot = loaded
+        latestSnapshot = buildSnapshot(loaded.playerName)
+        if (latestSnapshot.totalsByItem.size != loaded.totalsByItem.size) {
+            writer.submitIslandChests(latestSnapshot, force = true)
+        }
     }
 
     fun registerEvents() {
@@ -432,17 +445,53 @@ class IslandChestTracker(
         return null
     }
 
-    private fun rebuildAndSave(playerName: String) {
+    fun groupItemsInChest(chest: IslandChestEntry): List<GroupedChestItem> {
+        val grouped = LinkedHashMap<String, MutableList<ItemSummary>>()
+        val names = LinkedHashMap<String, String>()
+        for (item in chest.items) {
+            val (key, dispName) = classifyItemGroup(item)
+            names.putIfAbsent(key, dispName)
+            grouped.getOrPut(key) { ArrayList() }.add(item)
+        }
+        return grouped.map { (key, list) ->
+            val first = list.first()
+            GroupedChestItem(
+                groupKey = key,
+                skyblockId = first.skyblockId,
+                name = names[key] ?: first.name,
+                totalCount = list.sumOf { it.count },
+                stackCount = list.size,
+                sampleLore = first.lore
+            )
+        }.sortedWith(compareByDescending<GroupedChestItem> { it.totalCount }.thenBy { it.name.lowercase() })
+    }
+
+    private fun classifyItemGroup(item: ItemSummary): Pair<String, String> {
+        val sbId = item.skyblockId
+        if (sbId == "ENCHANTED_BOOK") {
+            val enchant = item.lore.firstOrNull { line ->
+                line.isNotBlank() && !line.equals("Combinable in Anvil", ignoreCase = true)
+            }
+            val dispName = if (enchant != null) "Enchanted Book ($enchant)" else item.name
+            return "ENCHANTED_BOOK|${dispName.lowercase()}" to dispName
+        }
+        if (sbId.isEmpty() || sbId in variantSplitIds) {
+            return "$sbId|${item.name.lowercase()}" to item.name
+        }
+        return sbId to item.name
+    }
+
+    private fun buildSnapshot(playerName: String): IslandChestsSnapshot {
         val byItemKey = LinkedHashMap<String, MutableList<IslandItemChestRef>>()
-        val itemNames = LinkedHashMap<String, Pair<String, String>>()
+        val itemMeta = LinkedHashMap<String, Triple<String, String, List<String>>>()
         var totalCount = 0
 
         for (chest in chests.values) {
             val perChestCounts = LinkedHashMap<String, Int>()
             for (item in chest.items) {
                 totalCount += item.count
-                val itemKey = item.skyblockId.ifEmpty { item.name }
-                itemNames.putIfAbsent(itemKey, item.skyblockId to item.name)
+                val (itemKey, dispName) = classifyItemGroup(item)
+                itemMeta.putIfAbsent(itemKey, Triple(item.skyblockId, dispName, item.lore))
                 perChestCounts[itemKey] = (perChestCounts[itemKey] ?: 0) + item.count
             }
             for ((itemKey, count) in perChestCounts) {
@@ -459,17 +508,18 @@ class IslandChestTracker(
         }
 
         val totals = byItemKey.map { (itemKey, refs) ->
-            val (sbId, name) = itemNames[itemKey] ?: ("" to itemKey)
+            val (sbId, name, lore) = itemMeta[itemKey] ?: Triple("", itemKey, emptyList())
             val sortedRefs = refs.sortedByDescending { it.count }
             IslandItemTotal(
                 skyblockId = sbId,
                 name = name,
                 totalCount = sortedRefs.sumOf { it.count },
-                chests = sortedRefs
+                chests = sortedRefs,
+                sampleLore = lore
             )
-        }.sortedByDescending { it.totalCount }
+        }.sortedWith(compareByDescending<IslandItemTotal> { it.totalCount }.thenBy { it.name.lowercase() })
 
-        latestSnapshot = IslandChestsSnapshot(
+        return IslandChestsSnapshot(
             updatedAtMs = System.currentTimeMillis(),
             playerName = playerName,
             chestCount = chests.size,
@@ -478,7 +528,15 @@ class IslandChestTracker(
             chests = LinkedHashMap(chests),
             totalsByItem = totals
         )
+    }
+
+    private fun rebuildAndSave(playerName: String) {
+        latestSnapshot = buildSnapshot(playerName)
         writer.submitIslandChests(latestSnapshot)
+    }
+
+    private companion object {
+        val variantSplitIds = setOf("POTION", "RUNE", "PET", "NEW_YEAR_CAKE", "ATTRIBUTE_SHARD", "ABICASE")
     }
 
     private fun hasActiveFindHighlights(): Boolean =
