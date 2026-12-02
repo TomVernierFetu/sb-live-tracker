@@ -5,9 +5,13 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
+import net.minecraft.client.gui.components.MultiLineTextWidget
+import net.minecraft.client.gui.layouts.GridLayout
+import net.minecraft.client.gui.layouts.HeaderAndFooterLayout
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.util.Util
 import java.nio.file.Files
@@ -81,120 +85,151 @@ sealed interface ConfigOption {
 private fun resolveModVersion(modId: String): String =
     FabricLoader.getInstance().getModContainer(modId).orElse(null)?.metadata?.version?.friendlyString ?: "dev"
 
-// Ecran d'accueil general (style Skyblocker Main Screen)
+// Ecran principal organise exactement comme SkyblockerScreen (HeaderAndFooterLayout + GridLayout)
 class ModMainScreen(
     private val parent: Screen?,
     private val meta: ModUiMeta,
     private val openConfigScreen: (Screen) -> Screen
 ) : Screen(Component.literal("${meta.title} ${resolveModVersion(meta.modId)}")) {
 
+    private companion object {
+        const val SPACING = 8
+        const val BUTTON_WIDTH = 210
+        const val HALF_BUTTON_WIDTH = 101
+    }
+
+    private var layout: HeaderAndFooterLayout? = null
+    private var tipWidget: MultiLineTextWidget? = null
     private var tipIndex = 0
     private var statusMessage: String? = null
 
     override fun isPauseScreen(): Boolean = false
 
     override fun init() {
-        val gridW = 248
-        val colW = 122
-        val gapX = 4
-        val gapY = 24
-        val leftX = width / 2 - gridW / 2
-        val rightX = leftX + colW + gapX
-        val startY = max(62, height / 2 - 86)
+        val headerH = if (height < 320) 48 else 64
+        val footerH = if (height < 320) 64 else 100
+        val rootLayout = HeaderAndFooterLayout(this, headerH, footerH)
+        layout = rootLayout
 
-        // Bouton principal d'acces a la configuration par categories
-        addRenderableWidget(
+        // En-tete : titre + version comme Skyblocker
+        rootLayout.addTitleHeader(title, font)
+
+        // Corps : grille centree 2 colonnes (Configuration 210px, liens 101px x2, Done 210px)
+        val grid = GridLayout().spacing(SPACING)
+        if (height < 360) {
+            grid.rowSpacing(4)
+        }
+        grid.defaultCellSetting().alignHorizontallyCenter()
+        val rowHelper = grid.createRowHelper(2)
+
+        rowHelper.addChild(
             Button.builder(Component.literal("Configuration...")) {
                 minecraft.gui.setScreen(openConfigScreen(this))
-            }.bounds(leftX, startY, gridW, 20).build()
+            }.width(BUTTON_WIDTH).build(),
+            2
         )
 
-        val rowsY = startY + 26
-        addRenderableWidget(
+        rowHelper.addChild(
             Button.builder(Component.literal("Ouvrir Config")) {
                 val cfgRoot = FabricLoader.getInstance().configDir
                 val target = cfgRoot.resolve(meta.configTarget)
                 val toOpen = if (Files.isDirectory(target)) target else cfgRoot
                 Util.getPlatform().openPath(toOpen)
-            }.bounds(leftX, rowsY, colW, 20).build()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
-        addRenderableWidget(
+        rowHelper.addChild(
             Button.builder(Component.literal("Ouvrir Logs")) {
                 Util.getPlatform().openPath(FabricLoader.getInstance().gameDir.resolve("logs"))
-            }.bounds(rightX, rowsY, colW, 20).build()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
 
-        addRenderableWidget(
+        rowHelper.addChild(
             Button.builder(Component.literal("Code Source")) {
                 Util.getPlatform().openUri(meta.repoUrl)
-            }.bounds(leftX, rowsY + gapY, colW, 20).build()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
-        addRenderableWidget(
+        rowHelper.addChild(
             Button.builder(Component.literal("Releases")) {
                 Util.getPlatform().openUri("${meta.repoUrl}/releases")
-            }.bounds(rightX, rowsY + gapY, colW, 20).build()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
 
-        addRenderableWidget(
+        rowHelper.addChild(
             Button.builder(Component.literal("Signaler un bug")) {
                 Util.getPlatform().openUri("${meta.repoUrl}/issues")
-            }.bounds(leftX, rowsY + gapY * 2, colW, 20).build()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
-        addRenderableWidget(
+        rowHelper.addChild(
             Button.builder(Component.literal("Verifier MAJ")) {
-                statusMessage = "Verification des mises a jour sur GitHub..."
+                statusMessage = "Verification des mises a jour..."
+                refreshTipText()
                 meta.onCheckUpdate { msg ->
-                    minecraft.execute { statusMessage = msg }
+                    minecraft.execute {
+                        statusMessage = msg
+                        refreshTipText()
+                    }
                 }
-            }.bounds(rightX, rowsY + gapY * 2, colW, 20).build()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
 
-        // Barre d'astuces en bas (avec navigation gauche/droite)
-        val tipY = height - 62
-        addRenderableWidget(
-            Button.builder(Component.literal("Astuce <")) {
+        rowHelper.addChild(
+            Button.builder(CommonComponents.GUI_DONE) { onClose() }
+                .width(BUTTON_WIDTH)
+                .build(),
+            2
+        )
+        rootLayout.addToContents(grid)
+
+        // Pied de page : astuce multi-lignes + boutons Precedent / Suivant
+        val footerGrid = GridLayout().columnSpacing(SPACING).rowSpacing(4)
+        footerGrid.defaultCellSetting().alignHorizontallyCenter()
+        val footerHelper = footerGrid.createRowHelper(2)
+
+        val tipText = MultiLineTextWidget(currentFooterComponent(), font)
+            .setCentered(true)
+            .setMaxWidth((width * 0.8).toInt())
+        tipWidget = tipText
+        footerHelper.addChild(tipText, 2)
+
+        footerHelper.addChild(
+            Button.builder(Component.literal("Astuce prec.")) {
                 statusMessage = null
                 if (meta.tips.isNotEmpty()) {
                     tipIndex = (tipIndex - 1 + meta.tips.size) % meta.tips.size
                 }
-            }.bounds(max(16, width / 2 - 220), tipY, 76, 20).build()
+                refreshTipText()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
-        addRenderableWidget(
-            Button.builder(Component.literal("Astuce >")) {
+        footerHelper.addChild(
+            Button.builder(Component.literal("Astuce suiv.")) {
                 statusMessage = null
                 if (meta.tips.isNotEmpty()) {
                     tipIndex = (tipIndex + 1) % meta.tips.size
                 }
-            }.bounds(min(width - 92, width / 2 + 144), tipY, 76, 20).build()
+                refreshTipText()
+            }.width(HALF_BUTTON_WIDTH).build()
         )
+        rootLayout.addToFooter(footerGrid)
 
-        addRenderableWidget(
-            Button.builder(Component.literal("Done")) { onClose() }
-                .bounds(width / 2 - 75, height - 28, 150, 20)
-                .build()
-        )
+        rootLayout.arrangeElements()
+        rootLayout.visitWidgets { addRenderableWidget(it) }
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick)
+    override fun repositionElements() {
+        tipWidget?.setMaxWidth((width * 0.8).toInt())
+        layout?.arrangeElements()
+    }
 
-        val version = resolveModVersion(meta.modId)
-        val headerY = max(20, height / 2 - 122)
-        graphics.centeredText(font, Component.literal("§l${meta.title} §7v$version"), width / 2, headerY, meta.accentColor)
-        graphics.centeredText(font, Component.literal(meta.statusProvider()), width / 2, headerY + 14, 0xFFCCCCD8.toInt())
-
-        // Bandeau d'astuce ou de statut MAJ entre les deux boutons du bas
-        val bottomText = statusMessage?.let { "§aMAJ: §f$it" }
-            ?: meta.tips.getOrNull(tipIndex)?.let { "§eAstuce: §f$it" }
+    private fun currentFooterComponent(): Component {
+        val text = statusMessage?.let { "§aMAJ : §f$it" }
+            ?: meta.tips.getOrNull(tipIndex)?.let { "§eTip : §f$it" }
             ?: ""
-        if (bottomText.isNotEmpty()) {
-            val textMaxW = max(140, min(260, width - 210))
-            val lines = font.split(Component.literal(bottomText), textMaxW)
-            val baseY = height - 60 + if (lines.size <= 1) 5 else 0
-            for (i in 0 until min(2, lines.size)) {
-                graphics.centeredText(font, lines[i], width / 2, baseY + i * 10, 0xFFFFFFFF.toInt())
-            }
-        }
+        return Component.literal(text)
+    }
+
+    private fun refreshTipText() {
+        tipWidget?.setMessage(currentFooterComponent())
+        layout?.arrangeElements()
     }
 
     override fun onClose() {
@@ -202,7 +237,7 @@ class ModMainScreen(
     }
 }
 
-// Menu de configuration par categories et cartes (style Skyblocker Config)
+// Ecran de configuration style Skyblocker / MoulConfig (cadre sombre, barre Categories, recherche, cartes)
 class ModConfigScreen(
     private val parent: Screen?,
     private val meta: ModUiMeta,
@@ -222,8 +257,10 @@ class ModConfigScreen(
     private var selectedCategoryIndex = categories.indexOfFirst { it.id == initialCategoryId }.coerceAtLeast(0)
     private var scrollOffset = 0
     private var maxScroll = 0
+    private var searchOpen = false
     private var searchQuery = ""
     private var searchBox: EditBox? = null
+    private var searchToggleBtn: Button? = null
     private var headerStatus: String? = null
     private var headerStatusUntilMs = 0L
 
@@ -234,27 +271,32 @@ class ModConfigScreen(
     private val cardHitboxes = ArrayList<CardHitbox>()
     private val categoryHitboxes = ArrayList<Pair<Int, Int>>()
 
-    // Geométrie du panneau principal recalculee a chaque init/render
-    private val panelW get() = min(width - 28, 560)
+    // Proportions MoulConfig / Skyblocker (fenetre centree laissant voir le jeu floute autour)
+    private val panelW get() = min(width - 60, 500).coerceAtLeast(min(width - 20, 360))
     private val panelH get() = min(height - 46, 330)
     private val panelX get() = (width - panelW) / 2
-    private val panelY get() = max(10, (height - panelH) / 2 - 12)
-    private val headerH = 26
+    private val panelY get() = max(10, (height - panelH) / 2 - 8)
+    private val headerH = 24
+    private val pad = 6
     private val sidebarW = 128
-    private val subHeaderH = 26
-    private val contentX get() = panelX + sidebarW + 1
-    private val contentW get() = panelW - sidebarW - 1
-    private val listY get() = panelY + headerH + subHeaderH
-    private val listH get() = panelH - headerH - subHeaderH - 6
+    private val sidebarX get() = panelX + pad
+    private val sidebarY get() = panelY + headerH + pad
+    private val sidebarH get() = panelH - headerH - pad * 2
+    private val contentX get() = sidebarX + sidebarW + pad
+    private val contentW get() = panelW - sidebarW - pad * 3
+    private val contentTop get() = panelY + headerH + pad
+    private val subBarH = 22
+    private val listY get() = contentTop + subBarH
+    private val listH get() = panelH - headerH - pad * 2 - subBarH
 
     override fun isPauseScreen(): Boolean = false
 
     override fun init() {
-        // Boutons rapides en haut a droite du cadre
+        // Liens rapides dans la barre du haut a droite
         addRenderableWidget(
             Button.builder(Component.literal("GitHub")) {
                 Util.getPlatform().openUri(meta.repoUrl)
-            }.bounds(panelX + panelW - 92, panelY + 5, 48, 16).build()
+            }.bounds(panelX + panelW - 86, panelY + 4, 46, 16).build()
         )
         addRenderableWidget(
             Button.builder(Component.literal("MAJ")) {
@@ -262,12 +304,26 @@ class ModConfigScreen(
                 meta.onCheckUpdate { msg ->
                     minecraft.execute { setHeaderStatus(msg) }
                 }
-            }.bounds(panelX + panelW - 40, panelY + 5, 34, 16).build()
+            }.bounds(panelX + panelW - 36, panelY + 4, 30, 16).build()
         )
 
-        // Barre de recherche en haut a droite du contenu
-        val boxW = min(140, max(90, contentW - 140))
-        val box = EditBox(font, contentX + contentW - boxW - 10, panelY + headerH + 5, boxW, 16, Component.literal("Rechercher"))
+        // Bouton recherche discret dans le coin haut-droit de la zone contenu
+        val btnY = contentTop + 2
+        searchToggleBtn = addRenderableWidget(
+            Button.builder(Component.literal("Rech.")) {
+                searchOpen = !searchOpen
+                if (!searchOpen) {
+                    searchQuery = ""
+                    searchBox?.value = ""
+                    searchBox?.isFocused = false
+                }
+                updateSearchVisibility()
+                scrollOffset = 0
+            }.bounds(contentX + contentW - 38, btnY, 36, 16).build()
+        )
+
+        val boxW = min(145, max(85, contentW - 50))
+        val box = EditBox(font, contentX + contentW - 42 - boxW, btnY, boxW, 16, Component.literal("Rechercher"))
         box.setMaxLength(48)
         box.setHint(Component.literal("§7Rechercher..."))
         box.value = searchQuery
@@ -277,13 +333,22 @@ class ModConfigScreen(
         }
         searchBox = box
         addRenderableWidget(box)
+        updateSearchVisibility()
 
-        // Bouton Fermer en bas sous le cadre
+        // Bouton Done sous le cadre
         addRenderableWidget(
-            Button.builder(Component.literal("Done")) { onClose() }
+            Button.builder(CommonComponents.GUI_DONE) { onClose() }
                 .bounds(width / 2 - 75, panelY + panelH + 6, 150, 20)
                 .build()
         )
+    }
+
+    private fun updateSearchVisibility() {
+        searchBox?.visible = searchOpen
+        searchBox?.active = searchOpen
+        if (searchOpen) {
+            searchBox?.isFocused = true
+        }
     }
 
     private fun setHeaderStatus(msg: String) {
@@ -301,71 +366,72 @@ class ModConfigScreen(
         }
     }
 
+    // Dessine une boite sombre avec double bordure style MoulConfig
+    private fun drawBevelBox(graphics: GuiGraphicsExtractor, x: Int, y: Int, w: Int, h: Int, bg: Int, border: Int) {
+        graphics.fill(x, y, x + w, y + h, bg)
+        graphics.outline(x, y, w, h, border)
+    }
+
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         val px = panelX
         val py = panelY
         val pw = panelW
         val ph = panelH
 
-        // Fond sombre principal + bordure fine
-        graphics.fill(px, py, px + pw, py + ph, 0xEA121216.toInt())
-        graphics.outline(px, py, pw, ph, 0xFF4A4A56.toInt())
+        // Cadre principal MoulConfig
+        drawBevelBox(graphics, px, py, pw, ph, 0xE6141418.toInt(), 0xFF42424C.toInt())
 
-        // Barre de titre
-        val version = resolveModVersion(meta.modId)
-        graphics.centeredText(font, "${meta.title} $version", px + pw / 2, py + 9, 0xFFE6E6F2.toInt())
+        // Barre de titre en haut
+        drawBevelBox(graphics, px + pad, py + 3, pw - pad * 2, headerH - 4, 0xFF1D1D23.toInt(), 0xFF363640.toInt())
+        graphics.centeredText(font, title, px + pw / 2, py + 8, 0xFFE0E0E0.toInt())
         if (headerStatus != null && System.currentTimeMillis() < headerStatusUntilMs) {
-            graphics.text(font, headerStatus!!, px + 8, py + 9, 0xFF66EE88.toInt())
+            graphics.text(font, headerStatus!!, px + 10, py + 8, 0xFF66EE88.toInt())
         }
-        graphics.fill(px + 1, py + headerH, px + pw - 1, py + headerH + 1, 0xFF3A3A46.toInt())
 
-        // Barre laterale Categories
-        val sbTop = py + headerH + 1
-        graphics.fill(px + 1, sbTop, px + sidebarW, py + ph - 1, 0xFF15151B.toInt())
-        graphics.fill(px + sidebarW, sbTop, px + sidebarW + 1, py + ph - 1, 0xFF3A3A46.toInt())
-        graphics.centeredText(font, "Categories", px + sidebarW / 2, sbTop + 7, 0xFFB066FF.toInt())
-        graphics.fill(px + 10, sbTop + 20, px + sidebarW - 10, sbTop + 21, 0xFF343440.toInt())
+        // Panneau gauche : Categories (titre violet + selection cyan)
+        drawBevelBox(graphics, sidebarX, sidebarY, sidebarW, sidebarH, 0xFF19191F.toInt(), 0xFF34343E.toInt())
+        graphics.centeredText(font, "Categories", sidebarX + sidebarW / 2, sidebarY + 8, 0xFFAA55FF.toInt())
 
         categoryHitboxes.clear()
-        var catY = sbTop + 26
+        var catY = sidebarY + 26
         for ((idx, cat) in categories.withIndex()) {
-            val rowH = 19
+            val rowH = 16
             val selected = idx == selectedCategoryIndex && searchQuery.isBlank()
-            val hovered = mouseX in (px + 4) until (px + sidebarW - 4) && mouseY in catY until (catY + rowH)
+            val hovered = mouseX in (sidebarX + 4) until (sidebarX + sidebarW - 4) && mouseY in catY until (catY + rowH)
             if (selected) {
-                graphics.fill(px + 4, catY, px + sidebarW - 4, catY + rowH, 0xFF222634.toInt())
-                graphics.fill(px + 4, catY, px + 6, catY + rowH, 0xFF55FFFF.toInt())
+                graphics.fill(sidebarX + 4, catY, sidebarX + sidebarW - 4, catY + rowH, 0xFF232836.toInt())
             } else if (hovered) {
-                graphics.fill(px + 4, catY, px + sidebarW - 4, catY + rowH, 0xFF1C1D26.toInt())
+                graphics.fill(sidebarX + 4, catY, sidebarX + sidebarW - 4, catY + rowH, 0xFF202029.toInt())
             }
             val color = when {
                 selected -> 0xFF55FFFF.toInt()
                 hovered -> 0xFFFFFFFF.toInt()
-                else -> 0xFFCCCCD6.toInt()
+                else -> 0xFFD0D0D8.toInt()
             }
-            graphics.centeredText(font, cat.name, px + sidebarW / 2, catY + 5, color)
+            graphics.centeredText(font, cat.name, sidebarX + sidebarW / 2, catY + 4, color)
             categoryHitboxes.add(catY to (catY + rowH))
             catY += rowH + 2
         }
 
-        // Sous-titre de la zone droite (categorie active ou recherche)
-        val sectionTitle = if (searchQuery.isBlank()) {
+        // Panneau droit : fond global des options + entete de recherche
+        drawBevelBox(graphics, contentX, contentTop, contentW, sidebarH, 0xFF19191F.toInt(), 0xFF34343E.toInt())
+        val sectionLabel = if (searchQuery.isBlank()) {
             categories.getOrNull(selectedCategoryIndex)?.name ?: ""
         } else {
             "Resultats (${activeOptions().size})"
         }
-        graphics.text(font, sectionTitle, contentX + 10, py + headerH + 9, 0xFFDDDDED.toInt())
+        graphics.text(font, sectionLabel, contentX + 8, contentTop + 6, 0xFFE0E0E0.toInt())
 
-        // Widgets standard (boutons haut-droite, barre de recherche, bouton Done)
+        // Widgets standards (GitHub, MAJ, Rech., searchBox, Done)
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
 
-        // Zone scrollable des cartes d'options
-        val vx = contentX + 4
+        // Liste scrollable des cartes d'options
+        val vx = contentX + 5
         val vy = listY
-        val vw = contentW - 8
-        val vh = listH
-        val cardW = vw - 14
-        val cardX = vx + 4
+        val vw = contentW - 10
+        val vh = listH - 5
+        val cardW = vw - 10
+        val cardX = vx + 2
 
         val options = activeOptions()
         cardHitboxes.clear()
@@ -375,24 +441,24 @@ class ModConfigScreen(
         var curY = vy - scrollOffset
 
         for (opt in options) {
-            val descW = max(120, cardW - 134)
+            val ctrlColW = (cardW * 0.33f).roundToInt().coerceIn(84, 116)
+            val descX = cardX + ctrlColW + 8
+            val descW = max(100, cardW - ctrlColW - 16)
             val descLines = font.split(Component.literal(opt.description), descW)
-            val cardH = max(48, 22 + descLines.size * 10 + 8)
+            val cardH = max(50, 22 + descLines.size * 10 + 8)
 
             if (curY + cardH >= vy && curY <= vy + vh) {
                 val cardHovered = mouseX in cardX until (cardX + cardW) &&
                     mouseY in max(vy, curY) until min(vy + vh, curY + cardH)
-                val borderColor = if (cardHovered) 0xFF586580.toInt() else 0xFF33333E.toInt()
+                val borderColor = if (cardHovered) 0xFF555E70.toInt() else 0xFF32323C.toInt()
+                drawBevelBox(graphics, cardX, curY, cardW, cardH, 0xFF1E1E25.toInt(), borderColor)
 
-                graphics.fill(cardX, curY, cardX + cardW, curY + cardH, 0xFF1A1A22.toInt())
-                graphics.outline(cardX, curY, cardW, cardH, borderColor)
+                // Titre de l'option centre en haut de la carte
+                graphics.centeredText(font, opt.title, cardX + cardW / 2, curY + 6, 0xFFE0E0E0.toInt())
 
-                // Titre centre en haut de la carte
-                graphics.centeredText(font, opt.title, cardX + cardW / 2, curY + 6, 0xFFFFFFFF.toInt())
-
-                // Controle interactif a gauche
-                val ctrlAreaX = cardX + 8
-                val ctrlAreaW = 108
+                // Controle centre dans la colonne de gauche (~1/3)
+                val ctrlAreaX = cardX + 6
+                val ctrlAreaW = ctrlColW - 4
                 val bodyTop = curY + 20
                 val bodyH = cardH - 24
                 val ctrlY = bodyTop + (bodyH - 16) / 2
@@ -400,11 +466,10 @@ class ModConfigScreen(
                 renderOptionControl(graphics, opt, ctrlAreaX, ctrlY, ctrlAreaW, 16, mouseX, mouseY)
                 cardHitboxes.add(CardHitbox(opt, ctrlAreaX, ctrlY, ctrlAreaW, 16))
 
-                // Description enveloppee a droite
-                val descX = cardX + 124
+                // Description a droite
                 val textStartY = bodyTop + max(0, (bodyH - descLines.size * 10) / 2)
                 for ((lineIdx, line) in descLines.withIndex()) {
-                    graphics.text(font, line, descX, textStartY + lineIdx * 10, 0xFFBBBBCA.toInt())
+                    graphics.text(font, line, descX, textStartY + lineIdx * 10, 0xFFC0C0C0.toInt())
                 }
             }
 
@@ -418,12 +483,12 @@ class ModConfigScreen(
 
         graphics.disableScissor()
 
-        // Calcul et rendu de la barre de defilement
+        // Barre de defilement
         maxScroll = max(0, totalH - 6 - vh)
         if (scrollOffset > maxScroll) scrollOffset = maxScroll
         if (maxScroll > 0) {
-            val barX = vx + vw - 5
-            graphics.fill(barX, vy + 2, barX + 3, vy + vh - 2, 0xFF262630.toInt())
+            val barX = vx + vw - 4
+            graphics.fill(barX, vy + 2, barX + 3, vy + vh - 2, 0xFF25252E.toInt())
             val thumbH = max(20, (vh.toFloat() * vh / max(1, totalH)).roundToInt())
             val thumbY = vy + 2 + ((vh - 4 - thumbH) * (scrollOffset.toFloat() / maxScroll)).roundToInt()
             graphics.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0xFF6A7088.toInt())
@@ -441,19 +506,27 @@ class ModConfigScreen(
         mouseY: Int
     ) {
         when (opt) {
+            // Interrupteur a encoches style MoulConfig / Skyblocker
             is ConfigOption.Toggle -> {
                 val active = opt.getter()
-                val pillW = 54
-                val pillH = 14
-                val pillX = x + (w - pillW) / 2
-                val pillY = y + (h - pillH) / 2
-                graphics.fill(pillX, pillY, pillX + pillW, pillY + pillH, 0xFF23232C.toInt())
-                graphics.outline(pillX, pillY, pillW, pillH, 0xFF4A4A58.toInt())
+                val swW = 54
+                val swH = 14
+                val swX = x + (w - swW) / 2
+                val swY = y + (h - swH) / 2
+                graphics.fill(swX, swY, swX + swW, swY + swH, 0xFF26262E.toInt())
+                graphics.outline(swX, swY, swW, swH, 0xFF454550.toInt())
+
+                // Encoches verticales discretes sur le rail
+                for (step in 1..3) {
+                    val nx = swX + (swW * step) / 4
+                    graphics.fill(nx, swY + 3, nx + 1, swY + swH - 3, 0xFF3A3A44.toInt())
+                }
+
                 if (active) {
-                    graphics.fill(pillX + 2, pillY + 2, pillX + pillW - 12, pillY + pillH - 2, 0xFF39C94A.toInt())
-                    graphics.fill(pillX + pillW - 12, pillY + 1, pillX + pillW - 2, pillY + pillH - 1, 0xFFEAEAF2.toInt())
+                    graphics.fill(swX + 2, swY + 2, swX + swW - 9, swY + swH - 2, 0xFF2FB842.toInt())
+                    graphics.fill(swX + swW - 10, swY + 1, swX + swW - 2, swY + swH - 1, 0xFFEAEAF2.toInt())
                 } else {
-                    graphics.fill(pillX + 2, pillY + 1, pillX + 12, pillY + pillH - 1, 0xFF888896.toInt())
+                    graphics.fill(swX + 2, swY + 1, swX + 10, swY + swH - 1, 0xFF8A8A96.toInt())
                 }
             }
 
@@ -470,16 +543,22 @@ class ModConfigScreen(
             }
 
             is ConfigOption.Action -> {
-                val hovered = mouseX in x until (x + w) && mouseY in y until (y + h)
-                graphics.fill(x + 4, y, x + w - 4, y + h, if (hovered) 0xFF343848.toInt() else 0xFF262632.toInt())
-                graphics.outline(x + 4, y, w - 8, h, if (hovered) 0xFF7080A0.toInt() else 0xFF4C4C5C.toInt())
-                graphics.centeredText(font, opt.buttonLabel(), x + w / 2, y + 4, 0xFFFFFFFF.toInt())
+                val btnW = min(76, w - 4)
+                val btnX = x + (w - btnW) / 2
+                val hovered = mouseX in btnX until (btnX + btnW) && mouseY in y until (y + h)
+                val bg = if (hovered) 0xFF464A58.toInt() else 0xFF32343E.toInt()
+                val border = if (hovered) 0xFF9AA4B8.toInt() else 0xFF606472.toInt()
+                graphics.fill(btnX, y, btnX + btnW, y + h, bg)
+                graphics.outline(btnX, y, btnW, h, border)
+                graphics.centeredText(font, opt.buttonLabel(), btnX + btnW / 2, y + 4, 0xFFFFFFFF.toInt())
             }
 
             is ConfigOption.Info -> {
-                graphics.fill(x + 4, y, x + w - 4, y + h, 0xFF20222C.toInt())
-                graphics.outline(x + 4, y, w - 8, h, 0xFF3A3E4E.toInt())
-                graphics.centeredText(font, opt.badgeProvider(), x + w / 2, y + 4, 0xFF66EE99.toInt())
+                val btnW = min(92, w - 4)
+                val btnX = x + (w - btnW) / 2
+                graphics.fill(btnX, y, btnX + btnW, y + h, 0xFF20222B.toInt())
+                graphics.outline(btnX, y, btnW, h, 0xFF3A3E4E.toInt())
+                graphics.centeredText(font, opt.badgeProvider(), btnX + btnW / 2, y + 4, 0xFF66EE99.toInt())
             }
         }
     }
@@ -493,8 +572,8 @@ class ModConfigScreen(
         ratio: Float,
         label: String
     ) {
-        graphics.fill(x, y, x + w, y + h, 0xFF22222C.toInt())
-        graphics.outline(x, y, w, h, 0xFF4C4C5C.toInt())
+        graphics.fill(x, y, x + w, y + h, 0xFF23232C.toInt())
+        graphics.outline(x, y, w, h, 0xFF4A4A58.toInt())
         val fillW = ((w - 4) * ratio).roundToInt().coerceIn(0, w - 4)
         if (fillW > 0) {
             graphics.fill(x + 2, y + 2, x + 2 + fillW, y + h - 2, 0xFF3498DB.toInt())
@@ -532,15 +611,13 @@ class ModConfigScreen(
         val mx = event.x()
         val my = event.y()
 
-        // Clic hors barre de recherche -> retire le focus de saisie
         searchBox?.let { box ->
             if (mx < box.x || mx > box.x + box.width || my < box.y || my > box.y + box.height) {
                 box.isFocused = false
             }
         }
 
-        // Clic sur une categorie de la barre laterale
-        if (mx >= panelX + 4 && mx <= panelX + sidebarW - 4) {
+        if (mx >= sidebarX + 4 && mx <= sidebarX + sidebarW - 4) {
             for ((idx, bounds) in categoryHitboxes.withIndex()) {
                 if (my >= bounds.first && my < bounds.second) {
                     selectedCategoryIndex = idx
@@ -553,9 +630,8 @@ class ModConfigScreen(
             }
         }
 
-        // Clic dans la zone scrollable des cartes
-        if (mx in (contentX + 4).toDouble()..(contentX + contentW - 4).toDouble() &&
-            my in listY.toDouble()..(listY + listH).toDouble()
+        if (mx in contentX.toDouble()..(contentX + contentW).toDouble() &&
+            my in listY.toDouble()..(listY + listH - 5).toDouble()
         ) {
             for (hit in cardHitboxes) {
                 if (mx >= hit.ctrlX && mx < hit.ctrlX + hit.ctrlW && my >= hit.ctrlY && my < hit.ctrlY + hit.ctrlH) {
@@ -638,10 +714,12 @@ class ModConfigScreen(
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
-        if (event.key() == 256 && searchQuery.isNotEmpty() && searchBox?.isFocused == true) {
+        if (event.key() == 256 && searchOpen) {
+            searchOpen = false
             searchQuery = ""
             searchBox?.value = ""
             searchBox?.isFocused = false
+            updateSearchVisibility()
             return true
         }
         return super.keyPressed(event)
