@@ -20,6 +20,7 @@ dependencies {
     implementation("net.fabricmc.fabric-api:fabric-api:${property("fabric_api_version")}")
 
     compileOnly("com.terraformersmc:modmenu:${property("modmenu_version")}")
+    testImplementation(kotlin("test-junit5"))
 }
 
 tasks {
@@ -39,6 +40,10 @@ tasks {
         sourceCompatibility = "25"
         targetCompatibility = "25"
         options.encoding = "UTF-8"
+    }
+
+    test {
+        useJUnitPlatform()
     }
 }
 

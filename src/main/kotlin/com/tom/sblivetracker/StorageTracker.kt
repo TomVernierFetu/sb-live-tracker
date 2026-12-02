@@ -47,6 +47,7 @@ data class CapturedStorageContainer(
 )
 
 data class PlayerStoragesSnapshot(
+    val schemaVersion: Int = 1,
     val updatedAtMs: Long = 0L,
     val playerName: String = "",
     val storages: Map<String, CapturedStorageContainer> = emptyMap()

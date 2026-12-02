@@ -19,16 +19,16 @@ object SbLiveTrackerMod : ClientModInitializer {
     private var pendingScreen = PendingScreen.NONE
 
     override fun onInitializeClient() {
-        TrackerConfig.load()
+        runCatching { TrackerConfig.load() }
         val outputDir = FabricLoader.getInstance().configDir.resolve("sb-live-tracker")
         val writer = AsyncStateWriter(outputDir)
         val chatTracker = ChatTracker(writer)
         val collector = StateCollector(writer, chatTracker)
         val islandChests = IslandChestTracker(writer, collector)
         val storages = StorageTracker(writer)
-        islandChests.loadExisting()
+        runCatching { islandChests.loadExisting() }
         islandChests.registerEvents()
-        storages.loadExisting()
+        runCatching { storages.loadExisting() }
         TrackerScreens.bind(chatTracker, collector, islandChests, storages)
 
         // Verification asynchrone apres initialisation complete de Fabric/ressources

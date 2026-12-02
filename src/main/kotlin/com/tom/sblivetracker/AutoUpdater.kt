@@ -205,7 +205,7 @@ object AutoUpdater {
             }
     }
 
-    private fun selectBestTag(tagsJson: String, includeBeta: Boolean): String? {
+    internal fun selectBestTag(tagsJson: String, includeBeta: Boolean): String? {
         val array = runCatching { JsonParser.parseString(tagsJson).asJsonArray }.getOrNull() ?: return null
         return array.asSequence()
             .mapNotNull { it.asJsonObject.get("name")?.asString }
@@ -225,7 +225,7 @@ object AutoUpdater {
         }
     }
 
-    private fun cleanupOldJars(modsDir: Path, keepJar: Path) {
+    internal fun cleanupOldJars(modsDir: Path, keepJar: Path) {
         val keepName = keepJar.fileName.toString()
         val keepVer = keepName.removePrefix("$MOD_ID-").removeSuffix(".jar")
         runCatching {
@@ -303,7 +303,7 @@ object AutoUpdater {
     }
 
     // SemVer complet : 1.2.0-beta.1 < 1.2.0-beta.2 < 1.2.0 (stable)
-    private fun compareSemver(a: String, b: String): Int {
+    internal fun compareSemver(a: String, b: String): Int {
         val (pa, preA) = parseVersion(a)
         val (pb, preB) = parseVersion(b)
         val len = maxOf(pa.size, pb.size)

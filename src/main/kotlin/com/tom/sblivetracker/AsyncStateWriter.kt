@@ -82,10 +82,20 @@ class AsyncStateWriter(private val baseDir: Path) {
         if (!Files.exists(islandChestsFile)) return null
         return runCatching {
             val raw = Files.readString(islandChestsFile, StandardCharsets.UTF_8)
-            val parsed = gson.fromJson(raw, IslandChestsSnapshot::class.java) ?: return null
-            sanitizeIslandChests(parsed)
-        }.getOrNull()
+            parseIslandChests(raw) ?: run {
+                backupCorruptFile(islandChestsFile)
+                null
+            }
+        }.getOrElse {
+            backupCorruptFile(islandChestsFile)
+            null
+        }
     }
+
+    internal fun parseIslandChests(raw: String): IslandChestsSnapshot? = runCatching {
+        val parsed = gson.fromJson(raw, IslandChestsSnapshot::class.java) ?: return null
+        sanitizeIslandChests(parsed)
+    }.getOrNull()
 
     // Sauvegarde de maniere atomique les coffres indexes sur l'ile privee
     fun submitIslandChests(snapshot: IslandChestsSnapshot, force: Boolean = false) {
@@ -106,9 +116,28 @@ class AsyncStateWriter(private val baseDir: Path) {
         if (!Files.exists(storagesFile)) return null
         return runCatching {
             val raw = Files.readString(storagesFile, StandardCharsets.UTF_8)
-            val parsed = gson.fromJson(raw, PlayerStoragesSnapshot::class.java) ?: return null
-            sanitizeStorages(parsed)
-        }.getOrNull()
+            parseStorages(raw) ?: run {
+                backupCorruptFile(storagesFile)
+                null
+            }
+        }.getOrElse {
+            backupCorruptFile(storagesFile)
+            null
+        }
+    }
+
+    internal fun parseStorages(raw: String): PlayerStoragesSnapshot? = runCatching {
+        val parsed = gson.fromJson(raw, PlayerStoragesSnapshot::class.java) ?: return null
+        sanitizeStorages(parsed)
+    }.getOrNull()
+
+    private fun backupCorruptFile(file: Path) {
+        runCatching {
+            if (Files.exists(file)) {
+                val bak = file.resolveSibling("${file.fileName}.corrupt.bak")
+                Files.copy(file, bak, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
     }
 
     @Suppress("USELESS_ELVIS")
@@ -151,6 +180,7 @@ class AsyncStateWriter(private val baseDir: Path) {
             )
         }
         return IslandChestsSnapshot(
+            schemaVersion = 1,
             updatedAtMs = snap.updatedAtMs,
             playerName = snap.playerName ?: "",
             chestCount = cleanChests.size,
@@ -175,6 +205,7 @@ class AsyncStateWriter(private val baseDir: Path) {
             )
         }
         return PlayerStoragesSnapshot(
+            schemaVersion = 1,
             updatedAtMs = snap.updatedAtMs,
             playerName = snap.playerName ?: "",
             storages = cleanMap
