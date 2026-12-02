@@ -58,16 +58,8 @@ object AutoUpdater {
 
         val includeBeta = TrackerConfig.isBetaChannel()
         val channelLabel = if (includeBeta) "Beta" else "Stable"
-        val releasesJson = fetchJson("https://api.github.com/repos/$REPO/releases?per_page=15") ?: run {
-            onStatus?.invoke("Impossible de joindre GitHub pour verifier les mises a jour.")
-            return
-        }
 
-        val root = selectRelease(releasesJson, includeBeta) ?: run {
-            onStatus?.invoke("Aucune release $channelLabel trouvee.")
-            return
-        }
-
+        val root = findTargetRelease(includeBeta, currentVer, onStatus) ?: return
         val tagName = root.get("tag_name")?.asString ?: return
         if (compareSemver(tagName, currentVer) <= 0) {
             onStatus?.invoke("Deja a jour ($currentVer | $channelLabel).")
@@ -95,20 +87,89 @@ object AutoUpdater {
         onStatus?.invoke("Mise a jour $tagName ($channelLabel) telechargee ! Active au prochain lancement.")
     }
 
-    private fun selectRelease(releasesJson: String, includeBeta: Boolean): JsonObject? {
+    private fun findTargetRelease(includeBeta: Boolean, currentVer: String, onStatus: ((String) -> Unit)?): JsonObject? {
+        val channelLabel = if (includeBeta) "Beta" else "Stable"
+        var best: JsonObject? = null
+        var anyNetworkSuccess = false
+
+        fetchJson("https://api.github.com/repos/$REPO/releases?per_page=15")?.let { json ->
+            anyNetworkSuccess = true
+            best = selectReleaseFromList(json, includeBeta)
+        }
+
+        // Fallback Stable via /releases/latest si l'index /releases a du retard
+        if (!includeBeta) {
+            fetchJson("https://api.github.com/repos/$REPO/releases/latest")?.let { json ->
+                anyNetworkSuccess = true
+                val rel = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
+                if (rel != null && isEligibleRelease(rel, includeBeta = false)) {
+                    best = pickNewerRelease(best, rel)
+                }
+            }
+        }
+
+        // Fallback /tags + /releases/tags/<tag> (utile pour Beta ou si /releases est decale)
+        fetchJson("https://api.github.com/repos/$REPO/tags?per_page=12")?.let { tagsJson ->
+            anyNetworkSuccess = true
+            val bestTag = selectBestTag(tagsJson, includeBeta)
+            if (bestTag != null) {
+                val bestKnownVer = best?.get("tag_name")?.asString ?: currentVer
+                if (compareSemver(bestTag, bestKnownVer) > 0) {
+                    fetchJson("https://api.github.com/repos/$REPO/releases/tags/$bestTag")?.let { relJson ->
+                        val rel = runCatching { JsonParser.parseString(relJson).asJsonObject }.getOrNull()
+                        if (rel != null && isEligibleRelease(rel, includeBeta)) {
+                            best = pickNewerRelease(best, rel)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!anyNetworkSuccess) {
+            onStatus?.invoke("Impossible de joindre GitHub pour verifier les mises a jour.")
+            return null
+        }
+        if (best == null) {
+            onStatus?.invoke("Aucune release $channelLabel trouvee.")
+            return null
+        }
+        return best
+    }
+
+    private fun isBetaTagName(tag: String): Boolean =
+        tag.contains("-beta", ignoreCase = true) || tag.contains("-alpha", ignoreCase = true)
+
+    private fun isEligibleRelease(rel: JsonObject, includeBeta: Boolean): Boolean {
+        val isDraft = rel.get("draft")?.asBoolean ?: false
+        val isPrerelease = rel.get("prerelease")?.asBoolean ?: false
+        val tag = rel.get("tag_name")?.asString.orEmpty()
+        val isBeta = isPrerelease || isBetaTagName(tag)
+        return !isDraft && (includeBeta || !isBeta) && selectJarAsset(rel) != null
+    }
+
+    private fun pickNewerRelease(a: JsonObject?, b: JsonObject): JsonObject {
+        if (a == null) return b
+        val tagA = a.get("tag_name")?.asString.orEmpty()
+        val tagB = b.get("tag_name")?.asString.orEmpty()
+        return if (compareSemver(tagB, tagA) > 0) b else a
+    }
+
+    private fun selectReleaseFromList(releasesJson: String, includeBeta: Boolean): JsonObject? {
         val array = runCatching { JsonParser.parseString(releasesJson).asJsonArray }.getOrNull() ?: return null
         return array.asSequence()
             .map { it.asJsonObject }
-            .filter { rel ->
-                val isDraft = rel.get("draft")?.asBoolean ?: false
-                val isPrerelease = rel.get("prerelease")?.asBoolean ?: false
-                val tag = rel.get("tag_name")?.asString.orEmpty()
-                val isBetaTag = isPrerelease || tag.contains("-beta", ignoreCase = true) || tag.contains("-alpha", ignoreCase = true)
-                !isDraft && (includeBeta || !isBetaTag) && selectJarAsset(rel) != null
-            }
+            .filter { isEligibleRelease(it, includeBeta) }
             .maxWithOrNull { a, b ->
                 compareSemver(a.get("tag_name")?.asString.orEmpty(), b.get("tag_name")?.asString.orEmpty())
             }
+    }
+
+    private fun selectBestTag(tagsJson: String, includeBeta: Boolean): String? {
+        val array = runCatching { JsonParser.parseString(tagsJson).asJsonArray }.getOrNull() ?: return null
+        return array.asSequence()
+            .mapNotNull { it.asJsonObject.get("name")?.asString }
+            .filter { tag -> tag.startsWith("v", ignoreCase = true) && (includeBeta || !isBetaTagName(tag)) }
+            .maxWithOrNull { a, b -> compareSemver(a, b) }
     }
 
     private fun selectJarAsset(release: JsonObject): JsonObject? {
