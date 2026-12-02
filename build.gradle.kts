@@ -9,7 +9,9 @@ group = property("maven_group") as String
 version = property("mod_version") as String
 
 repositories {
+    mavenLocal()
     mavenCentral()
+    maven("https://raw.githubusercontent.com/TomVernierFetu/sb-core/maven/")
     maven("https://maven.terraformersmc.com/")
 }
 
@@ -18,6 +20,9 @@ dependencies {
     implementation("net.fabricmc:fabric-loader:${property("loader_version")}")
     implementation("net.fabricmc:fabric-language-kotlin:${property("fabric_kotlin_version")}")
     implementation("net.fabricmc.fabric-api:fabric-api:${property("fabric_api_version")}")
+
+    implementation("com.tom:sb-core:${property("sb_core_version")}")
+    include("com.tom:sb-core:${property("sb_core_version")}")
 
     compileOnly("com.terraformersmc:modmenu:${property("modmenu_version")}")
     testImplementation(kotlin("test-junit5"))

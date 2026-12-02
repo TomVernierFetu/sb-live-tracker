@@ -118,10 +118,9 @@ class RecipePlannerTest {
     }
 
     @Test
-    fun `standalone NEU repo meta cooldown, zip sync, and hot reload work cleanly`() {
+    fun `sb-core NeuRepoClient zip sync and hot reload integrate with RecipeTracker`() {
         val tempRoot = Files.createTempDirectory("neu-sync-test")
         val itemsDir = tempRoot.resolve("items")
-        val metaFile = tempRoot.resolve(".repo_meta.json")
         Files.createDirectories(itemsDir)
         Files.writeString(itemsDir.resolve("OLD_REMOVED_ITEM.json"), """{"internalname":"OLD_REMOVED_ITEM"}""")
 
@@ -133,34 +132,23 @@ class RecipePlannerTest {
         val storages = StorageTracker(writer)
         val tracker = RecipeTracker(writer, collector, chests, storages)
 
-        // Creation d'une archive zip en memoire contenant 1 nouvel item
         val baos = java.io.ByteArrayOutputStream()
         java.util.zip.ZipOutputStream(baos).use { zos ->
-            zos.putNextEntry(java.util.zip.ZipEntry("NotEnoughUpdates-REPO-master/items/NEW_ITEM.json"))
+            zos.putNextEntry(java.util.zip.ZipEntry("items/NEW_ITEM.json"))
             zos.write("""{"internalname":"NEW_ITEM","displayname":"§aNew Item","recipe":{"A1":"COBBLESTONE:8"}}""".toByteArray())
             zos.closeEntry()
         }
 
-        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(baos.toByteArray())).use { zis ->
-            val extracted = tracker.extractNeuItemsFromZip(zis, itemsDir)
-            assertEquals(1, extracted)
+        val seen = java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(baos.toByteArray())).use { zis ->
+            com.tom.sbcore.data.NeuRepoClient.extractItemsZip(zis, itemsDir)
         }
+        assertEquals(setOf("NEW_ITEM.json"), seen)
         assertTrue(Files.exists(itemsDir.resolve("NEW_ITEM.json")))
         assertFalse(Files.exists(itemsDir.resolve("OLD_REMOVED_ITEM.json")))
 
         val genBefore = tracker.repoGeneration
         assertEquals(1, tracker.loadFromDirectory(itemsDir))
         assertTrue(tracker.repoGeneration > genBefore)
-
-        val now = 1_750_000_000_000L
-        val meta = NeuRepoMeta(commitSha = "abc1234", lastCheckEpochMs = now, recipeCount = 1)
-        tracker.writeRepoMeta(metaFile, meta)
-        assertEquals(meta, tracker.readRepoMeta(metaFile))
-
-        assertFalse(tracker.shouldCheckRemoteUpdate(meta, now + 60_000L, force = false))
-        assertTrue(tracker.shouldCheckRemoteUpdate(meta, now + 60_000L, force = true))
-        assertTrue(tracker.shouldCheckRemoteUpdate(meta, now + RecipeTracker.AUTO_UPDATE_INTERVAL_MS, force = false))
-        assertTrue(tracker.shouldCheckRemoteUpdate(NeuRepoMeta(), now, force = false))
         writer.shutdown()
     }
 }
