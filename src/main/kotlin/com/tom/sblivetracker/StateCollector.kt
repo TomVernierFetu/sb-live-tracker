@@ -3,6 +3,7 @@ package com.tom.sblivetracker
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.client.multiplayer.PlayerInfo
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.scores.DisplaySlot
@@ -14,7 +15,8 @@ data class ItemSummary(
     val name: String,
     val skyblockId: String,
     val count: Int,
-    val lore: List<String> = emptyList()
+    val lore: List<String> = emptyList(),
+    val mcItemId: String = ""
 )
 
 data class MenuSnapshot(
@@ -289,7 +291,8 @@ class StateCollector(
             if (name.isEmpty() || name == " ") continue
             val id = TextUtils.skyblockId(stack)
             val lore = TextUtils.loreLines(stack, maxLines = 12)
-            items.add(ItemSummary(i, name, id, stack.count, lore))
+            val mcId = BuiltInRegistries.ITEM.getKey(stack.item).toString()
+            items.add(ItemSummary(i, name, id, stack.count, lore, mcId))
         }
 
         val key = expectedTitle.ifEmpty { title }.lowercase()
@@ -365,6 +368,12 @@ class StateCollector(
         if (stack.isEmpty) return null
         val name = TextUtils.clean(stack.hoverName.string)
         if (name.isEmpty()) return null
-        return ItemSummary(slot = slot, name = name, skyblockId = TextUtils.skyblockId(stack), count = stack.count)
+        return ItemSummary(
+            slot = slot,
+            name = name,
+            skyblockId = TextUtils.skyblockId(stack),
+            count = stack.count,
+            mcItemId = BuiltInRegistries.ITEM.getKey(stack.item).toString()
+        )
     }
 }

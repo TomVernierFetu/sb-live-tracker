@@ -9,10 +9,14 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.core.BlockPos
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.gizmos.GizmoStyle
 import net.minecraft.gizmos.Gizmos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionResult
+import net.minecraft.world.item.Item
+import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.Items
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.BarrelBlock
 import net.minecraft.world.level.block.ChestBlock
@@ -45,11 +49,13 @@ data class IslandItemChestRef(
 )
 
 data class IslandItemTotal(
+    val groupKey: String = "",
     val skyblockId: String,
     val name: String,
     val totalCount: Int,
     val chests: List<IslandItemChestRef>,
-    val sampleLore: List<String> = emptyList()
+    val sampleLore: List<String> = emptyList(),
+    val mcItemId: String = ""
 )
 
 data class GroupedChestItem(
@@ -58,7 +64,8 @@ data class GroupedChestItem(
     val name: String,
     val totalCount: Int,
     val stackCount: Int,
-    val sampleLore: List<String> = emptyList()
+    val sampleLore: List<String> = emptyList(),
+    val mcItemId: String = ""
 )
 
 data class IslandChestsSnapshot(
@@ -144,6 +151,7 @@ class IslandChestTracker(
     )
 
     private val chests = LinkedHashMap<String, IslandChestEntry>()
+    private val liveIcons = LinkedHashMap<String, ItemStack>()
     private var latestSnapshot = IslandChestsSnapshot()
     private var pendingTarget: PendingTarget? = null
     private var activeSession: ActiveChestSession? = null
@@ -164,7 +172,9 @@ class IslandChestTracker(
         chests.clear()
         chests.putAll(loaded.chests)
         latestSnapshot = buildSnapshot(loaded.playerName)
-        if (latestSnapshot.totalsByItem.size != loaded.totalsByItem.size) {
+        if (latestSnapshot.totalsByItem.size != loaded.totalsByItem.size ||
+            loaded.totalsByItem.firstOrNull()?.groupKey.isNullOrEmpty()
+        ) {
             writer.submitIslandChests(latestSnapshot, force = true)
         }
     }
@@ -329,7 +339,11 @@ class IslandChestTracker(
             if (name.isEmpty() || name == " ") continue
             val id = TextUtils.skyblockId(stack)
             val lore = TextUtils.loreLines(stack, maxLines = 10)
-            items.add(ItemSummary(slot = i, name = name, skyblockId = id, count = stack.count, lore = lore))
+            val mcId = BuiltInRegistries.ITEM.getKey(stack.item).toString()
+            val summary = ItemSummary(slot = i, name = name, skyblockId = id, count = stack.count, lore = lore, mcItemId = mcId)
+            val (groupKey, _) = classifyItemGroup(summary)
+            liveIcons[groupKey] = stack.copyWithCount(1)
+            items.add(summary)
         }
 
         if (items.isEmpty() && !allowEmpty) return
@@ -461,9 +475,65 @@ class IslandChestTracker(
                 name = names[key] ?: first.name,
                 totalCount = list.sumOf { it.count },
                 stackCount = list.size,
-                sampleLore = first.lore
+                sampleLore = first.lore,
+                mcItemId = first.mcItemId
             )
         }.sortedWith(compareByDescending<GroupedChestItem> { it.totalCount }.thenBy { it.name.lowercase() })
+    }
+
+    // Fournit une icone Minecraft fidele (live si le coffre a ete ouvert, sinon par mcItemId / skyblockId)
+    fun iconStackFor(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack {
+        liveIcons[groupKey]?.let { if (!it.isEmpty) return it }
+        if (mcItemId.isNotEmpty()) {
+            Identifier.tryParse(mcItemId)?.let { id ->
+                val item = BuiltInRegistries.ITEM.getValue(id)
+                if (item != Items.AIR) return ItemStack(item)
+            }
+        }
+        return ItemStack(fallbackItemFor(skyblockId, name))
+    }
+
+    private fun fallbackItemFor(skyblockId: String, name: String): Item {
+        val id = skyblockId.uppercase()
+        val n = name.lowercase()
+        return when {
+            id == "ENCHANTED_BOOK" -> Items.ENCHANTED_BOOK
+            id == "POTION" || n.contains("potion") -> Items.POTION
+            id == "RUNE" || n.contains("rune") -> Items.AMETHYST_SHARD
+            id == "PET" -> Items.BONE
+            id == "SLUDGE_JUICE" -> Items.SLIME_BALL
+            id.contains("GOLD") -> Items.GOLD_INGOT
+            id.contains("IRON_TRAPDOOR") -> Items.IRON_TRAPDOOR
+            id.contains("IRON") -> Items.IRON_INGOT
+            id.contains("DIAMOND") -> Items.DIAMOND
+            id.contains("MITHRIL") -> Items.PRISMARINE_CRYSTALS
+            id.contains("COAL") -> Items.COAL
+            id.contains("REDSTONE") -> Items.REDSTONE
+            id.contains("WOOD") || n.contains("planks") -> Items.OAK_PLANKS
+            id.contains("LOG") -> Items.OAK_LOG
+            id.contains("STEP") || n.contains("slab") -> Items.OAK_SLAB
+            id.contains("STAIRS") -> Items.STONE_BRICK_STAIRS
+            id.contains("TRAP_DOOR") || n.contains("trapdoor") -> Items.OAK_TRAPDOOR
+            id == "STICK" -> Items.STICK
+            id == "DIRT" -> Items.DIRT
+            id == "COBBLESTONE" -> Items.COBBLESTONE
+            id == "WHEAT" -> Items.WHEAT
+            id.contains("POTATO") -> Items.POTATO
+            id.contains("GLASS_PANE") -> Items.GLASS_PANE
+            id.contains("GLASS") -> Items.GLASS
+            id.contains("CLAY") || n.contains("terracotta") -> Items.TERRACOTTA
+            id.contains("EXP_BOTTLE") -> Items.EXPERIENCE_BOTTLE
+            id.contains("COMPASS") -> Items.COMPASS
+            id.contains("BAIT") -> Items.PRISMARINE_SHARD
+            id.contains("BOOTS") -> Items.NETHERITE_BOOTS
+            id.contains("TROUSERS") || id.contains("LEGGINGS") -> Items.DIAMOND_LEGGINGS
+            id.contains("CHESTPLATE") -> Items.DIAMOND_CHESTPLATE
+            id.contains("HELMET") -> Items.DIAMOND_HELMET
+            id.contains("_THE_FISH") -> Items.COD
+            id.contains("ORB") -> Items.ENDER_EYE
+            id.contains("TORCH") -> Items.TORCH
+            else -> Items.CHEST
+        }
     }
 
     private fun classifyItemGroup(item: ItemSummary): Pair<String, String> {
@@ -483,7 +553,8 @@ class IslandChestTracker(
 
     private fun buildSnapshot(playerName: String): IslandChestsSnapshot {
         val byItemKey = LinkedHashMap<String, MutableList<IslandItemChestRef>>()
-        val itemMeta = LinkedHashMap<String, Triple<String, String, List<String>>>()
+        val itemMeta = LinkedHashMap<String, ItemSummary>()
+        val itemNames = LinkedHashMap<String, String>()
         var totalCount = 0
 
         for (chest in chests.values) {
@@ -491,7 +562,8 @@ class IslandChestTracker(
             for (item in chest.items) {
                 totalCount += item.count
                 val (itemKey, dispName) = classifyItemGroup(item)
-                itemMeta.putIfAbsent(itemKey, Triple(item.skyblockId, dispName, item.lore))
+                itemMeta.putIfAbsent(itemKey, item)
+                itemNames.putIfAbsent(itemKey, dispName)
                 perChestCounts[itemKey] = (perChestCounts[itemKey] ?: 0) + item.count
             }
             for ((itemKey, count) in perChestCounts) {
@@ -508,14 +580,16 @@ class IslandChestTracker(
         }
 
         val totals = byItemKey.map { (itemKey, refs) ->
-            val (sbId, name, lore) = itemMeta[itemKey] ?: Triple("", itemKey, emptyList())
+            val sample = itemMeta[itemKey]
             val sortedRefs = refs.sortedByDescending { it.count }
             IslandItemTotal(
-                skyblockId = sbId,
-                name = name,
+                groupKey = itemKey,
+                skyblockId = sample?.skyblockId ?: "",
+                name = itemNames[itemKey] ?: sample?.name ?: itemKey,
                 totalCount = sortedRefs.sumOf { it.count },
                 chests = sortedRefs,
-                sampleLore = lore
+                sampleLore = sample?.lore ?: emptyList(),
+                mcItemId = sample?.mcItemId ?: ""
             )
         }.sortedWith(compareByDescending<IslandItemTotal> { it.totalCount }.thenBy { it.name.lowercase() })
 

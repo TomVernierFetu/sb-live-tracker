@@ -13,24 +13,25 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
+import net.minecraft.world.item.ItemStack
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Interface en jeu pour parcourir, grouper, trier, filtrer et localiser les items des coffres de l'ile
+// Terminal de stockage style Applied Energistics 2 pour tous les coffres de l'ile (/is)
 class IslandChestsScreen(
     private val parent: Screen?,
     private val tracker: IslandChestTracker
 ) : Screen(Component.literal("Coffres de l'ile (/is)")) {
 
-    private enum class ViewMode { BY_ITEM, BY_CHEST }
+    private enum class ViewMode { AE2_TERMINAL, BY_CHEST }
 
     private enum class SortMode(val label: String) {
         QUANTITY_DESC("Qte ▼"),
         NAME_ASC("Nom A-Z"),
-        SPREAD_DESC("Repart. ▼")
+        SPREAD_DESC("Coffres ▼")
     }
 
     private data class HighlightHitbox(
@@ -39,6 +40,13 @@ class IslandChestsScreen(
         val y: Int,
         val w: Int,
         val h: Int
+    )
+
+    private data class SlotHitbox(
+        val key: String,
+        val x: Int,
+        val y: Int,
+        val size: Int
     )
 
     private data class ChestToggleHitbox(
@@ -54,16 +62,28 @@ class IslandChestsScreen(
         val lines: List<String>
     )
 
+    private data class PendingAe2Text(
+        val text: String,
+        val rightX: Float,
+        val bottomY: Float
+    )
+
     private val numFormat: NumberFormat = NumberFormat.getIntegerInstance(Locale.FRANCE)
 
-    private var mode = ViewMode.BY_ITEM
+    private var mode = ViewMode.AE2_TERMINAL
     private var sortMode = SortMode.QUANTITY_DESC
     private var searchQuery = ""
-    private var scrollOffset = 0
-    private var maxScroll = 0
+    private var selectedGroupKey: String? = null
+
+    private var gridScrollOffset = 0
+    private var gridMaxScroll = 0
+    private var detailScrollOffset = 0
+    private var detailMaxScroll = 0
+    private var chestListScrollOffset = 0
+    private var chestListMaxScroll = 0
 
     private var searchBox: EditBox? = null
-    private var itemTabBtn: Button? = null
+    private var ae2TabBtn: Button? = null
     private var chestTabBtn: Button? = null
     private var sortBtn: Button? = null
     private var clearSearchBtn: Button? = null
@@ -72,18 +92,23 @@ class IslandChestsScreen(
     private val expandedChests = HashSet<String>()
     private val groupedCache = HashMap<String, Pair<Long, List<GroupedChestItem>>>()
     private val highlightHitboxes = ArrayList<HighlightHitbox>()
+    private val slotHitboxes = ArrayList<SlotHitbox>()
     private val chestToggleHitboxes = ArrayList<ChestToggleHitbox>()
 
-    private val panelW get() = min(width - 36, 540).coerceAtLeast(min(width - 16, 360))
-    private val panelH get() = min(height - 52, 345)
+    private val panelW get() = min(width - 28, 560).coerceAtLeast(min(width - 14, 360))
+    private val panelH get() = min(height - 48, 350)
     private val panelX get() = (width - panelW) / 2
-    private val panelY get() = max(10, (height - panelH) / 2 - 10)
+    private val panelY get() = max(8, (height - panelH) / 2 - 10)
     private val headerH = 44
     private val pad = 8
-    private val listX get() = panelX + pad
-    private val listY get() = panelY + headerH + 4
-    private val listW get() = panelW - pad * 2
-    private val listH get() = panelH - headerH - pad - 4
+    private val bodyX get() = panelX + pad
+    private val bodyY get() = panelY + headerH + 4
+    private val bodyW get() = panelW - pad * 2
+    private val bodyH get() = panelH - headerH - pad - 4
+
+    private val gridPaneW get() = (bodyW * 0.57f).roundToInt()
+    private val detailPaneX get() = bodyX + gridPaneW + 6
+    private val detailPaneW get() = bodyW - gridPaneW - 6
 
     override fun isPauseScreen(): Boolean = false
 
@@ -92,38 +117,39 @@ class IslandChestsScreen(
         val py = panelY
         val pw = panelW
 
-        itemTabBtn = Button.builder(tabLabel(ViewMode.BY_ITEM)) {
-            mode = ViewMode.BY_ITEM
-            scrollOffset = 0
+        ae2TabBtn = Button.builder(tabLabel(ViewMode.AE2_TERMINAL)) {
+            mode = ViewMode.AE2_TERMINAL
             refreshBarLabels()
-        }.bounds(px + pad, py + 22, 74, 16).build()
-        addRenderableWidget(itemTabBtn!!)
+        }.bounds(px + pad, py + 22, 82, 16).build()
+        addRenderableWidget(ae2TabBtn!!)
 
         chestTabBtn = Button.builder(tabLabel(ViewMode.BY_CHEST)) {
             mode = ViewMode.BY_CHEST
-            scrollOffset = 0
             refreshBarLabels()
-        }.bounds(px + pad + 77, py + 22, 82, 16).build()
+        }.bounds(px + pad + 85, py + 22, 82, 16).build()
         addRenderableWidget(chestTabBtn!!)
 
         sortBtn = Button.builder(Component.literal("Tri: ${sortMode.label}")) {
             val all = SortMode.entries
             sortMode = all[(sortMode.ordinal + 1) % all.size]
-            scrollOffset = 0
+            gridScrollOffset = 0
+            chestListScrollOffset = 0
             refreshBarLabels()
-        }.bounds(px + pad + 162, py + 22, 84, 16).build()
+        }.bounds(px + pad + 170, py + 22, 86, 16).build()
         addRenderableWidget(sortBtn!!)
 
         val clearW = 18
-        val boxX = px + pad + 250
-        val boxW = max(60, pw - pad * 2 - 250 - clearW - 3)
+        val boxX = px + pad + 260
+        val boxW = max(55, pw - pad * 2 - 260 - clearW - 3)
         val box = EditBox(font, boxX, py + 22, boxW, 16, Component.literal("Rechercher"))
         box.setMaxLength(48)
         box.setHint(Component.literal("§7Rechercher..."))
         box.value = searchQuery
         box.setResponder { value ->
             searchQuery = value
-            scrollOffset = 0
+            gridScrollOffset = 0
+            detailScrollOffset = 0
+            chestListScrollOffset = 0
             clearSearchBtn?.active = value.isNotEmpty()
         }
         searchBox = box
@@ -133,7 +159,9 @@ class IslandChestsScreen(
         clearSearchBtn = Button.builder(Component.literal("✕")) {
             searchQuery = ""
             searchBox?.value = ""
-            scrollOffset = 0
+            gridScrollOffset = 0
+            detailScrollOffset = 0
+            chestListScrollOffset = 0
             clearSearchBtn?.active = false
         }.bounds(boxX + boxW + 3, py + 22, clearW, 16).build().also {
             it.active = searchQuery.isNotEmpty()
@@ -155,12 +183,12 @@ class IslandChestsScreen(
     }
 
     private fun tabLabel(tab: ViewMode): Component {
-        val text = if (tab == ViewMode.BY_ITEM) "Par Item" else "Par Coffre"
+        val text = if (tab == ViewMode.AE2_TERMINAL) "Grille AE2" else "Par Coffre"
         return if (mode == tab) Component.literal("§b▶ $text") else Component.literal("§7$text")
     }
 
     private fun refreshBarLabels() {
-        itemTabBtn?.message = tabLabel(ViewMode.BY_ITEM)
+        ae2TabBtn?.message = tabLabel(ViewMode.AE2_TERMINAL)
         chestTabBtn?.message = tabLabel(ViewMode.BY_CHEST)
         sortBtn?.message = Component.literal("Tri: ${sortMode.label}")
     }
@@ -170,6 +198,13 @@ class IslandChestsScreen(
 
     private fun formatNum(n: Int): String = numFormat.format(n)
 
+    private fun formatCompactAe2(count: Int): String = when {
+        count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000.0).replace(".0M", "M")
+        count >= 10_000 -> "${count / 1000}k"
+        count >= 1_000 -> String.format(Locale.US, "%.1fk", count / 1000.0).replace(".0k", "k")
+        else -> count.toString()
+    }
+
     private fun trimText(text: String, maxWidth: Int): String {
         if (maxWidth <= 8) return ""
         if (font.width(text) <= maxWidth) return text
@@ -177,6 +212,9 @@ class IslandChestsScreen(
         val target = max(4, maxWidth - font.width(ellipsis))
         return font.plainSubstrByWidth(text, target) + ellipsis
     }
+
+    private fun effectiveGroupKey(item: IslandItemTotal): String =
+        item.groupKey.ifEmpty { item.skyblockId.ifEmpty { item.name } }
 
     private fun groupedForChest(chest: IslandChestEntry): List<GroupedChestItem> {
         val cached = groupedCache[chest.key]
@@ -200,174 +238,352 @@ class IslandChestsScreen(
         val ph = panelH
         val summary = tracker.summary()
 
-        drawBevelBox(graphics, px, py, pw, ph, 0xE6141418.toInt(), 0xFF42424C.toInt())
-        drawBevelBox(graphics, px + pad, py + 3, pw - pad * 2, 16, 0xFF1D1D23.toInt(), 0xFF363640.toInt())
+        drawBevelBox(graphics, px, py, pw, ph, 0xEA12141A.toInt(), 0xFF3E4454.toInt())
+        drawBevelBox(graphics, px + pad, py + 3, pw - pad * 2, 16, 0xFF1A1E28.toInt(), 0xFF33394A.toInt())
         graphics.text(font, title, px + pad + 6, py + 7, 0xFFE6EEF8.toInt())
 
         val statsText = "${formatNum(summary.chestCount)} coffres | ${formatNum(summary.totalItems)} items | ${formatNum(summary.uniqueItemTypes)} types"
         val statsW = font.width(statsText)
-        graphics.text(font, statsText, px + pw - pad - 6 - statsW, py + 7, 0xFF88E5AA.toInt())
+        graphics.text(font, statsText, px + pw - pad - 6 - statsW, py + 7, 0xFF66EE99.toInt())
 
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
 
-        val vx = listX
-        val vy = listY
-        val vw = listW
-        val vh = listH
-        drawBevelBox(graphics, vx, vy, vw, vh, 0xFF18181E.toInt(), 0xFF32323C.toInt())
-
         highlightHitboxes.clear()
+        slotHitboxes.clear()
         chestToggleHitboxes.clear()
-        var pendingTooltip: TooltipData? = null
-
-        val innerX = vx + 4
-        val innerY = vy + 4
-        val innerW = vw - 14
-        val innerH = vh - 8
-        val inViewport = mouseX in vx until (vx + vw) && mouseY in vy until (vy + vh)
-
-        graphics.enableScissor(vx + 1, vy + 1, vx + vw - 1, vy + vh - 1)
-
-        val q = searchQuery.trim().lowercase()
-        var totalH = 0
-        var curY = innerY - scrollOffset
 
         if (summary.chestCount == 0) {
-            val msg1 = "Aucun coffre indexe sur ton Private Island pour l'instant."
-            val msg2 = "Ouvre tes coffres sur /is pour remplir l'inventaire automatiquement."
-            graphics.centeredText(font, msg1, vx + vw / 2, vy + vh / 2 - 10, 0xFFE8C872.toInt())
-            graphics.centeredText(font, msg2, vx + vw / 2, vy + vh / 2 + 4, 0xFFA4AAB8.toInt())
-        } else if (mode == ViewMode.BY_ITEM) {
-            val items = filteredAndSortedItems(summary.totalsByItem, q)
-            if (items.isEmpty()) {
-                graphics.centeredText(font, "Aucun item ne correspond a \"$searchQuery\".", vx + vw / 2, vy + vh / 2 - 4, 0xFFA4AAB8.toInt())
-            } else {
-                for (item in items) {
-                    val cardH = 34
-                    if (curY + cardH >= vy && curY <= vy + vh) {
-                        val hoveredTip = drawItemCard(graphics, item, innerX, curY, innerW, cardH, mouseX, mouseY, vy, vy + vh, inViewport)
-                        if (hoveredTip != null) pendingTooltip = hoveredTip
+            drawBevelBox(graphics, bodyX, bodyY, bodyW, bodyH, 0xFF171A22.toInt(), 0xFF303542.toInt())
+            graphics.centeredText(font, "Aucun coffre indexe sur ton Private Island pour l'instant.", bodyX + bodyW / 2, bodyY + bodyH / 2 - 10, 0xFFE8C872.toInt())
+            graphics.centeredText(font, "Ouvre tes coffres sur /is pour remplir le terminal automatiquement.", bodyX + bodyW / 2, bodyY + bodyH / 2 + 4, 0xFFA4AAB8.toInt())
+            return
+        }
+
+        val q = searchQuery.trim().lowercase()
+        val pendingTooltip = if (mode == ViewMode.AE2_TERMINAL) {
+            renderAe2Terminal(graphics, summary.totalsByItem, summary.chests, q, mouseX, mouseY)
+        } else {
+            renderChestListMode(graphics, summary.chests.values, q, mouseX, mouseY)
+        }
+
+        pendingTooltip?.let {
+            graphics.nextStratum()
+            drawHoverTooltip(graphics, it, mouseX, mouseY)
+        }
+    }
+
+    private fun renderAe2Terminal(
+        graphics: GuiGraphicsExtractor,
+        allItems: List<IslandItemTotal>,
+        chestsMap: Map<String, IslandChestEntry>,
+        query: String,
+        mouseX: Int,
+        mouseY: Int
+    ): TooltipData? {
+        val items = filteredAndSortedItems(allItems, query)
+        val selectedItem = items.firstOrNull { effectiveGroupKey(it) == selectedGroupKey } ?: items.firstOrNull()
+        val activeKey = selectedItem?.let { effectiveGroupKey(it) }
+
+        val gx = bodyX
+        val gy = bodyY
+        val gw = gridPaneW
+        val gh = bodyH
+        drawBevelBox(graphics, gx, gy, gw, gh, 0xFF151820.toInt(), 0xFF2E3545.toInt())
+
+        val slotStride = 24
+        val innerX = gx + 6
+        val innerY = gy + 6
+        val innerW = gw - 16
+        val innerH = gh - 12
+        val cols = max(4, innerW / slotStride)
+        val gridUsedW = cols * slotStride
+        val gridStartX = innerX + max(0, (innerW - gridUsedW) / 2)
+
+        val inGrid = mouseX in gx until (gx + gw) && mouseY in gy until (gy + gh)
+        var tooltip: TooltipData? = null
+        val pendingCounts = ArrayList<PendingAe2Text>()
+
+        graphics.enableScissor(gx + 1, gy + 1, gx + gw - 1, gy + gh - 1)
+
+        if (items.isEmpty()) {
+            graphics.centeredText(font, "Aucun resultat pour \"$searchQuery\"", gx + gw / 2, gy + gh / 2 - 4, 0xFF9AA3B5.toInt())
+        } else {
+            val totalRows = (items.size + cols - 1) / cols
+            val totalH = totalRows * slotStride
+            gridMaxScroll = max(0, totalH - innerH)
+            if (gridScrollOffset > gridMaxScroll) gridScrollOffset = gridMaxScroll
+
+            for ((idx, item) in items.withIndex()) {
+                val col = idx % cols
+                val row = idx / cols
+                val sx = gridStartX + col * slotStride
+                val sy = innerY + row * slotStride - gridScrollOffset
+                val slotBoxSize = 22
+
+                if (sy + slotBoxSize < gy || sy > gy + gh) continue
+
+                val itemKey = effectiveGroupKey(item)
+                val isSelected = itemKey == activeKey
+                val isHovered = inGrid &&
+                    mouseX in sx until (sx + slotBoxSize) &&
+                    mouseY in max(gy + 1, sy) until min(gy + gh - 1, sy + slotBoxSize)
+
+                val bgColor = when {
+                    isSelected -> 0xFF1A3A47.toInt()
+                    isHovered -> 0xFF252B3A.toInt()
+                    else -> 0xFF1B1F2A.toInt()
+                }
+                val borderColor = when {
+                    isSelected -> 0xFF00DCF5.toInt()
+                    isHovered -> 0xFF6B7B99.toInt()
+                    else -> 0xFF2B3140.toInt()
+                }
+                drawBevelBox(graphics, sx, sy, slotBoxSize, slotBoxSize, bgColor, borderColor)
+
+                val icon = tracker.iconStackFor(itemKey, item.skyblockId, item.name, item.mcItemId)
+                graphics.item(icon, sx + 3, sy + 3)
+                graphics.itemDecorations(font, icon, sx + 3, sy + 3, "")
+
+                pendingCounts.add(
+                    PendingAe2Text(
+                        text = formatCompactAe2(item.totalCount),
+                        rightX = (sx + slotBoxSize - 2).toFloat(),
+                        bottomY = (sy + slotBoxSize - 2).toFloat()
+                    )
+                )
+                slotHitboxes.add(SlotHitbox(itemKey, sx, sy, slotBoxSize))
+
+                if (isHovered) {
+                    val lines = ArrayList<String>()
+                    if (item.skyblockId.isNotEmpty()) lines.add("§8ID : ${item.skyblockId}")
+                    lines.add("§bStock : §e${formatNum(item.totalCount)} §7(${item.chests.size} coffres)")
+                    if (item.sampleLore.isNotEmpty()) {
+                        item.sampleLore.take(3).forEach { lines.add("§7$it") }
                     }
-                    curY += cardH + 4
-                    totalH += cardH + 4
+                    lines.add("§8Clique pour voir la liste des coffres")
+                    tooltip = TooltipData("§f${item.name}", lines)
                 }
             }
-        } else {
-            val chests = filteredAndSortedChests(summary.chests.values, q)
-            if (chests.isEmpty()) {
-                graphics.centeredText(font, "Aucun coffre ne correspond a \"$searchQuery\".", vx + vw / 2, vy + vh / 2 - 4, 0xFFA4AAB8.toInt())
-            } else {
-                for (chest in chests) {
-                    val grouped = groupedForChest(chest)
-                    val matching = if (q.isEmpty()) {
-                        grouped
-                    } else {
-                        grouped.filter { it.name.lowercase().contains(q) || it.skyblockId.lowercase().contains(q) }
-                    }
-                    val autoExpand = q.isNotEmpty() && matching.isNotEmpty()
-                    val expanded = expandedChests.contains(chest.key) || autoExpand
-                    val headerCardH = 34
-                    if (curY + headerCardH >= vy && curY <= vy + vh) {
-                        drawChestHeaderCard(graphics, chest, grouped, expanded, innerX, curY, innerW, headerCardH, mouseX, mouseY, vy, vy + vh)
-                    }
-                    curY += headerCardH + 3
-                    totalH += headerCardH + 3
 
-                    if (expanded) {
-                        val shown = if (matching.isEmpty()) grouped else matching
-                        for (it in shown) {
-                            val rowH = 15
-                            if (curY + rowH >= vy && curY <= vy + vh) {
-                                val hoveredTip = drawGroupedChestRow(graphics, it, innerX + 8, curY, innerW - 12, rowH, mouseX, mouseY, vy, vy + vh, inViewport)
-                                if (hoveredTip != null) pendingTooltip = hoveredTip
-                            }
-                            curY += rowH + 2
-                            totalH += rowH + 2
-                        }
-                        curY += 3
-                        totalH += 3
-                    }
+            if (pendingCounts.isNotEmpty()) {
+                graphics.nextStratum()
+                val scale = 0.62f
+                for (lbl in pendingCounts) {
+                    val w = font.width(lbl.text) * scale
+                    val tx = lbl.rightX - w
+                    val ty = lbl.bottomY - font.lineHeight * scale
+                    graphics.pose().pushMatrix()
+                    graphics.pose().translate(tx, ty)
+                    graphics.pose().scale(scale, scale)
+                    graphics.text(font, lbl.text, 0, 0, 0xFFFFFFFF.toInt(), true)
+                    graphics.pose().popMatrix()
                 }
             }
         }
 
         graphics.disableScissor()
 
-        maxScroll = max(0, totalH - innerH)
-        if (scrollOffset > maxScroll) scrollOffset = maxScroll
-
-        if (maxScroll > 0) {
-            val barX = vx + vw - 7
-            val barH = max(18, (innerH.toFloat() / totalH.toFloat() * innerH).roundToInt())
-            val barY = innerY + ((scrollOffset.toFloat() / maxScroll.toFloat()) * (innerH - barH)).roundToInt()
-            graphics.fill(barX, innerY, barX + 3, innerY + innerH, 0xFF23242C.toInt())
-            graphics.fill(barX, barY, barX + 3, barY + barH, 0xFF66EE99.toInt())
+        if (gridMaxScroll > 0) {
+            val totalRows = (items.size + cols - 1) / cols
+            val totalH = max(1, totalRows * slotStride)
+            drawScrollbar(graphics, gx + gw - 6, innerY, innerH, gridScrollOffset, gridMaxScroll, totalH)
         }
 
-        pendingTooltip?.let { drawHoverTooltip(graphics, it, mouseX, mouseY) }
+        renderDetailDrawer(graphics, selectedItem, chestsMap, mouseX, mouseY)
+        return tooltip
     }
 
-    private fun drawItemCard(
+    private fun renderDetailDrawer(
         graphics: GuiGraphicsExtractor,
-        item: IslandItemTotal,
-        x: Int,
-        y: Int,
-        w: Int,
-        h: Int,
+        selected: IslandItemTotal?,
+        chestsMap: Map<String, IslandChestEntry>,
         mouseX: Int,
-        mouseY: Int,
-        clipTop: Int,
-        clipBottom: Int,
-        inViewport: Boolean
+        mouseY: Int
+    ) {
+        val dx = detailPaneX
+        val dy = bodyY
+        val dw = detailPaneW
+        val dh = bodyH
+        drawBevelBox(graphics, dx, dy, dw, dh, 0xFF151820.toInt(), 0xFF2E3545.toInt())
+
+        if (selected == null) {
+            graphics.centeredText(font, "Selectionne un item", dx + dw / 2, dy + dh / 2 - 4, 0xFF8C95A8.toInt())
+            return
+        }
+
+        val padX = dx + 7
+        val innerW = dw - 14
+        val icon: ItemStack = tracker.iconStackFor(effectiveGroupKey(selected), selected.skyblockId, selected.name, selected.mcItemId)
+        graphics.item(icon, padX, dy + 7)
+        graphics.itemDecorations(font, icon, padX, dy + 7, "")
+
+        val nameX = padX + 20
+        val nameMaxW = max(40, dx + dw - nameX - 7)
+        graphics.text(font, trimText("§f${selected.name}", nameMaxW), nameX, dy + 7, 0xFFFFFFFF.toInt())
+        graphics.text(
+            font,
+            trimText("§e${formatNum(selected.totalCount)} §7| ${selected.chests.size} coffre(s)", nameMaxW),
+            nameX, dy + 17, 0xFFAEC0D8.toInt()
+        )
+
+        val allBtnY = dy + 31
+        val allBtnH = 17
+        val allBtnHovered = mouseX in padX until (padX + innerW) && mouseY in allBtnY until (allBtnY + allBtnH)
+        drawBevelBox(
+            graphics, padX, allBtnY, innerW, allBtnH,
+            if (allBtnHovered) 0xFF225160.toInt() else 0xFF183844.toInt(),
+            0xFF00D0E8.toInt()
+        )
+        graphics.centeredText(
+            font,
+            trimText("Surligner TOUS (${selected.chests.size})", innerW - 8),
+            padX + innerW / 2,
+            allBtnY + 4,
+            0xFFD4FAFF.toInt()
+        )
+        highlightHitboxes.add(HighlightHitbox(selected.chests.map { it.key }, padX, allBtnY, innerW, allBtnH))
+
+        val loreLines = selected.sampleLore.take(3)
+        val loreReserveH = if (loreLines.isEmpty()) 0 else (loreLines.size * 10 + 10)
+        val listTop = allBtnY + allBtnH + 6
+        val listBottom = dy + dh - loreReserveH - 6
+        val listHeight = max(36, listBottom - listTop)
+
+        drawBevelBox(graphics, padX, listTop, innerW, listHeight, 0xFF11141B.toInt(), 0xFF262B38.toInt())
+        val inList = mouseX in padX until (padX + innerW) && mouseY in listTop until (listTop + listHeight)
+
+        graphics.enableScissor(padX + 1, listTop + 1, padX + innerW - 1, listTop + listHeight - 1)
+
+        val rowH = 26
+        val totalH = selected.chests.size * (rowH + 3)
+        detailMaxScroll = max(0, totalH - (listHeight - 6))
+        if (detailScrollOffset > detailMaxScroll) detailScrollOffset = detailMaxScroll
+
+        var curY = listTop + 3 - detailScrollOffset
+        for (ref in selected.chests) {
+            if (curY + rowH >= listTop && curY <= listTop + listHeight) {
+                val rx = padX + 3
+                val rw = innerW - (if (detailMaxScroll > 0) 11 else 6)
+                val rowHovered = inList &&
+                    mouseX in rx until (rx + rw) &&
+                    mouseY in max(listTop + 1, curY) until min(listTop + listHeight - 1, curY + rowH)
+                drawBevelBox(
+                    graphics, rx, curY, rw, rowH,
+                    if (rowHovered) 0xFF1E2432.toInt() else 0xFF171B24.toInt(),
+                    if (rowHovered) 0xFF4C5974.toInt() else 0xFF2B3140.toInt()
+                )
+
+                val btnW = 34
+                val btnH = 14
+                val btnX = rx + rw - btnW - 4
+                val btnY = curY + (rowH - btnH) / 2
+                val btnHovered = inList &&
+                    mouseX in btnX until (btnX + btnW) &&
+                    mouseY in max(listTop + 1, btnY) until min(listTop + listHeight - 1, btnY + btnH)
+                drawBevelBox(
+                    graphics, btnX, btnY, btnW, btnH,
+                    if (btnHovered) 0xFF234D59.toInt() else 0xFF193540.toInt(),
+                    0xFF00C2D8.toInt()
+                )
+                graphics.centeredText(font, "Voir", btnX + btnW / 2, btnY + 3, 0xFFCCF8FF.toInt())
+                highlightHitboxes.add(HighlightHitbox(listOf(ref.key), btnX, btnY, btnW, btnH))
+
+                val chestObj = chestsMap[ref.key]
+                val chestLabel = if (chestObj?.chestType?.startsWith("double") == true) "Double" else (chestObj?.title ?: "Chest")
+                val textW = max(40, btnX - rx - 8)
+                graphics.text(font, trimText("§b[${ref.x}, ${ref.y}, ${ref.z}]", textW), rx + 5, curY + 4, 0xFFFFFFFF.toInt())
+                graphics.text(font, trimText("§ex${formatNum(ref.count)} §7($chestLabel)", textW), rx + 5, curY + 14, 0xFFA2ABC0.toInt())
+            }
+            curY += rowH + 3
+        }
+
+        graphics.disableScissor()
+
+        if (detailMaxScroll > 0) {
+            drawScrollbar(graphics, padX + innerW - 5, listTop + 3, listHeight - 6, detailScrollOffset, detailMaxScroll, max(1, totalH))
+        }
+
+        if (loreLines.isNotEmpty()) {
+            var ly = listBottom + 5
+            for (l in loreLines) {
+                graphics.text(font, trimText("§7$l", innerW), padX, ly, 0xFF8C94A8.toInt())
+                ly += 10
+            }
+        }
+    }
+
+    private fun renderChestListMode(
+        graphics: GuiGraphicsExtractor,
+        chestsCol: Collection<IslandChestEntry>,
+        query: String,
+        mouseX: Int,
+        mouseY: Int
     ): TooltipData? {
-        val hovered = inViewport && mouseX in x until (x + w) && mouseY in max(clipTop, y) until min(clipBottom, y + h)
-        drawBevelBox(
-            graphics, x, y, w, h,
-            if (hovered) 0xFF222530.toInt() else 0xFF1C1E26.toInt(),
-            if (hovered) 0xFF556078.toInt() else 0xFF333644.toInt()
-        )
+        val vx = bodyX
+        val vy = bodyY
+        val vw = bodyW
+        val vh = bodyH
+        drawBevelBox(graphics, vx, vy, vw, vh, 0xFF151820.toInt(), 0xFF2E3545.toInt())
 
-        val btnW = 64
-        val btnH = 16
-        val btnX = x + w - btnW - 6
-        val btnY = y + (h - btnH) / 2
-        val btnHovered = inViewport && mouseX in btnX until (btnX + btnW) && mouseY in max(clipTop, btnY) until min(clipBottom, btnY + btnH)
-        drawBevelBox(
-            graphics, btnX, btnY, btnW, btnH,
-            if (btnHovered) 0xFF234D59.toInt() else 0xFF1A3842.toInt(),
-            0xFF00C8DF.toInt()
-        )
-        graphics.centeredText(font, "Surligner", btnX + btnW / 2, btnY + 4, 0xFFCCF8FF.toInt())
-        highlightHitboxes.add(HighlightHitbox(item.chests.map { it.key }, btnX, btnY, btnW, btnH))
+        val innerX = vx + 5
+        val innerY = vy + 5
+        val innerW = vw - 15
+        val innerH = vh - 10
+        val inViewport = mouseX in vx until (vx + vw) && mouseY in vy until (vy + vh)
+        var pendingTooltip: TooltipData? = null
 
-        val idText = item.skyblockId
-        val idW = if (idText.isNotEmpty()) font.width(idText) + 8 else 0
-        val titleMaxW = max(60, btnX - x - 14 - idW)
-        val rawTitle = "§ex${formatNum(item.totalCount)} §f${item.name}"
-        graphics.text(font, trimText(rawTitle, titleMaxW), x + 8, y + 6, 0xFFFFFFFF.toInt())
+        graphics.enableScissor(vx + 1, vy + 1, vx + vw - 1, vy + vh - 1)
 
-        if (idText.isNotEmpty() && btnX - idW - 4 > x + 80) {
-            graphics.text(font, idText, btnX - font.width(idText) - 8, y + 6, 0xFF7D8599.toInt())
+        val chests = filteredAndSortedChests(chestsCol, query)
+        var totalH = 0
+        var curY = innerY - chestListScrollOffset
+
+        if (chests.isEmpty()) {
+            graphics.centeredText(font, "Aucun coffre ne correspond a \"$searchQuery\".", vx + vw / 2, vy + vh / 2 - 4, 0xFFA4AAB8.toInt())
+        } else {
+            for (chest in chests) {
+                val grouped = groupedForChest(chest)
+                val matching = if (query.isEmpty()) {
+                    grouped
+                } else {
+                    grouped.filter { it.name.lowercase().contains(query) || it.skyblockId.lowercase().contains(query) }
+                }
+                val autoExpand = query.isNotEmpty() && matching.isNotEmpty()
+                val expanded = expandedChests.contains(chest.key) || autoExpand
+                val headerCardH = 34
+                if (curY + headerCardH >= vy && curY <= vy + vh) {
+                    drawChestHeaderCard(graphics, chest, grouped, expanded, innerX, curY, innerW, headerCardH, mouseX, mouseY, vy, vy + vh)
+                }
+                curY += headerCardH + 3
+                totalH += headerCardH + 3
+
+                if (expanded) {
+                    val shown = if (matching.isEmpty()) grouped else matching
+                    for (it in shown) {
+                        val rowH = 18
+                        if (curY + rowH >= vy && curY <= vy + vh) {
+                            val hoveredTip = drawGroupedChestRow(graphics, it, innerX + 8, curY, innerW - 12, rowH, mouseX, mouseY, vy, vy + vh, inViewport)
+                            if (hoveredTip != null) pendingTooltip = hoveredTip
+                        }
+                        curY += rowH + 2
+                        totalH += rowH + 2
+                    }
+                    curY += 3
+                    totalH += 3
+                }
+            }
         }
 
-        val chestList = item.chests.take(3).joinToString(", ") { "[${it.x}, ${it.y}, ${it.z}: x${formatNum(it.count)}]" }
-        val extra = if (item.chests.size > 3) " (+${item.chests.size - 3})" else ""
-        val subLine = "${item.chests.size} coffre(s) : $chestList$extra"
-        graphics.text(font, trimText(subLine, btnX - x - 14), x + 8, y + 19, 0xFFA2ABC0.toInt())
+        graphics.disableScissor()
 
-        if (!hovered || btnHovered) return null
-        val lines = ArrayList<String>()
-        if (idText.isNotEmpty()) lines.add("§8ID : $idText")
-        lines.add("§bRepartition (${item.chests.size} coffres) :")
-        item.chests.take(5).forEach { ref ->
-            lines.add("  §7[${ref.x}, ${ref.y}, ${ref.z}] -> §ex${formatNum(ref.count)}")
+        chestListMaxScroll = max(0, totalH - innerH)
+        if (chestListScrollOffset > chestListMaxScroll) chestListScrollOffset = chestListMaxScroll
+
+        if (chestListMaxScroll > 0) {
+            drawScrollbar(graphics, vx + vw - 7, innerY, innerH, chestListScrollOffset, chestListMaxScroll, max(1, totalH))
         }
-        if (item.chests.size > 5) lines.add("  §8... et ${item.chests.size - 5} autre(s)")
-        if (item.sampleLore.isNotEmpty()) {
-            lines.add("§7---")
-            item.sampleLore.take(4).forEach { lines.add("§7$it") }
-        }
-        return TooltipData("§ex${formatNum(item.totalCount)} §f${item.name}", lines)
+
+        return pendingTooltip
     }
 
     private fun drawChestHeaderCard(
@@ -436,14 +652,18 @@ class IslandChestsScreen(
         val hovered = inViewport && mouseX in x until (x + w) && mouseY in max(clipTop, y) until min(clipBottom, y + h)
         graphics.fill(x, y, x + w, y + h, if (hovered) 0xFF252A38.toInt() else 0xFF1E212B.toInt())
 
+        val icon = tracker.iconStackFor(item.groupKey, item.skyblockId, item.name, item.mcItemId)
+        graphics.item(icon, x + 3, y + 1)
+
         val stackTag = if (item.stackCount > 1) " §8(${item.stackCount} stacks)" else ""
         val idW = if (item.skyblockId.isNotEmpty()) font.width(item.skyblockId) + 12 else 0
-        val leftMaxW = max(60, w - 16 - idW)
+        val textX = x + 23
+        val leftMaxW = max(60, w - 29 - idW)
         val rowText = "§ex${formatNum(item.totalCount)} §f${item.name}$stackTag"
-        graphics.text(font, trimText(rowText, leftMaxW), x + 6, y + 3, 0xFFE6E6EC.toInt())
+        graphics.text(font, trimText(rowText, leftMaxW), textX, y + 5, 0xFFE6E6EC.toInt())
 
-        if (item.skyblockId.isNotEmpty() && w > idW + 90) {
-            graphics.text(font, item.skyblockId, x + w - font.width(item.skyblockId) - 6, y + 3, 0xFF7B8296.toInt())
+        if (item.skyblockId.isNotEmpty() && w > idW + 110) {
+            graphics.text(font, item.skyblockId, x + w - font.width(item.skyblockId) - 6, y + 5, 0xFF7B8296.toInt())
         }
 
         if (!hovered) return null
@@ -456,6 +676,21 @@ class IslandChestsScreen(
         return TooltipData("§ex${formatNum(item.totalCount)} §f${item.name}", lines)
     }
 
+    private fun drawScrollbar(
+        graphics: GuiGraphicsExtractor,
+        barX: Int,
+        trackY: Int,
+        trackH: Int,
+        scroll: Int,
+        maxScrollVal: Int,
+        totalContentH: Int
+    ) {
+        val barH = max(18, (trackH.toFloat() / totalContentH.toFloat() * trackH).roundToInt()).coerceAtMost(trackH)
+        val barY = trackY + ((scroll.toFloat() / maxScrollVal.toFloat()) * (trackH - barH)).roundToInt()
+        graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF23242C.toInt())
+        graphics.fill(barX, barY, barX + 3, barY + barH, 0xFF66EE99.toInt())
+    }
+
     private fun drawHoverTooltip(graphics: GuiGraphicsExtractor, tip: TooltipData, mouseX: Int, mouseY: Int) {
         val allLines = listOf(tip.title) + tip.lines
         val maxW = allLines.maxOfOrNull { font.width(it) } ?: 80
@@ -464,7 +699,7 @@ class IslandChestsScreen(
         val tx = min(width - boxW - 6, mouseX + 10).coerceAtLeast(6)
         val ty = min(height - boxH - 6, mouseY + 10).coerceAtLeast(6)
 
-        drawBevelBox(graphics, tx, ty, boxW, boxH, 0xF0101218.toInt(), 0xFF55C8E8.toInt())
+        drawBevelBox(graphics, tx, ty, boxW, boxH, 0xF2101218.toInt(), 0xFF55C8E8.toInt())
         var curY = ty + 6
         for (line in allLines) {
             graphics.text(font, trimText(line, boxW - 12), tx + 7, curY, 0xFFFFFFFF.toInt())
@@ -506,7 +741,7 @@ class IslandChestsScreen(
         if (super.mouseClicked(event, doubleClick)) return true
         val mx = event.x()
         val my = event.y()
-        if (mx !in listX.toDouble()..(listX + listW).toDouble() || my !in listY.toDouble()..(listY + listH).toDouble()) {
+        if (mx !in bodyX.toDouble()..(bodyX + bodyW).toDouble() || my !in bodyY.toDouble()..(bodyY + bodyH).toDouble()) {
             return false
         }
 
@@ -521,9 +756,22 @@ class IslandChestsScreen(
             }
         }
 
+        for (slot in slotHitboxes) {
+            if (mx in slot.x.toDouble()..(slot.x + slot.size).toDouble() &&
+                my in slot.y.toDouble()..(slot.y + slot.size).toDouble()
+            ) {
+                if (selectedGroupKey != slot.key) {
+                    selectedGroupKey = slot.key
+                    detailScrollOffset = 0
+                }
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                return true
+            }
+        }
+
         for (toggle in chestToggleHitboxes) {
             if (mx in toggle.x.toDouble()..(toggle.x + toggle.w).toDouble() &&
-                my in boxTopToBottom(toggle.y, toggle.h)
+                my in toggle.y.toDouble()..(toggle.y + toggle.h).toDouble()
             ) {
                 if (!expandedChests.remove(toggle.key)) {
                     expandedChests.add(toggle.key)
@@ -536,14 +784,25 @@ class IslandChestsScreen(
         return false
     }
 
-    private fun boxTopToBottom(y: Int, h: Int): ClosedFloatingPointRange<Double> =
-        y.toDouble()..(y + h).toDouble()
-
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
-        if (mouseX in listX.toDouble()..(listX + listW).toDouble() &&
-            mouseY in listY.toDouble()..(listY + listH).toDouble()
+        val delta = (scrollY * 22).roundToInt()
+        if (mode == ViewMode.AE2_TERMINAL) {
+            if (mouseX in bodyX.toDouble()..(bodyX + gridPaneW).toDouble() &&
+                mouseY in bodyY.toDouble()..(bodyY + bodyH).toDouble()
+            ) {
+                gridScrollOffset = (gridScrollOffset - delta).coerceIn(0, gridMaxScroll)
+                return true
+            }
+            if (mouseX in detailPaneX.toDouble()..(detailPaneX + detailPaneW).toDouble() &&
+                mouseY in bodyY.toDouble()..(bodyY + bodyH).toDouble()
+            ) {
+                detailScrollOffset = (detailScrollOffset - delta).coerceIn(0, detailMaxScroll)
+                return true
+            }
+        } else if (mouseX in bodyX.toDouble()..(bodyX + bodyW).toDouble() &&
+            mouseY in bodyY.toDouble()..(bodyY + bodyH).toDouble()
         ) {
-            scrollOffset = (scrollOffset - (scrollY * 22).roundToInt()).coerceIn(0, maxScroll)
+            chestListScrollOffset = (chestListScrollOffset - delta).coerceIn(0, chestListMaxScroll)
             return true
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
@@ -554,7 +813,9 @@ class IslandChestsScreen(
             searchQuery = ""
             searchBox?.value = ""
             clearSearchBtn?.active = false
-            scrollOffset = 0
+            gridScrollOffset = 0
+            detailScrollOffset = 0
+            chestListScrollOffset = 0
             return true
         }
         return super.keyPressed(event)
