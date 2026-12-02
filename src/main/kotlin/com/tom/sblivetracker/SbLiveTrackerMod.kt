@@ -192,6 +192,14 @@ object SbLiveTrackerMod : ClientModInitializer {
                                 1
                             }
                             .then(
+                                ClientCommands.literal("reload")
+                                    .executes { ctx ->
+                                        recipes.loadRecipesAsync(forceReload = true)
+                                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Refreshing & checking NEU recipe updates..."))
+                                        1
+                                    }
+                            )
+                            .then(
                                 ClientCommands.argument("query", StringArgumentType.greedyString())
                                     .executes { ctx ->
                                         pendingRecipeQuery = StringArgumentType.getString(ctx, "query")

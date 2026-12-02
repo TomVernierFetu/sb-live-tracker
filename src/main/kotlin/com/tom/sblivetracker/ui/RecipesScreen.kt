@@ -191,16 +191,24 @@ class RecipesScreen(
         }.bounds(bodyX + 14, bodyY + bodyH / 2 + 10, max(120, leftW - 28), 18).build()
         addRenderableWidget(downloadBtn!!)
 
+        val bx = width / 2 - 152
+        val by = panelY + panelH + 6
+        addRenderableWidget(
+            Button.builder(Component.literal("↻ Refresh NEU")) {
+                recipes.loadRecipesAsync(forceReload = true)
+            }.bounds(bx, by, 96, 20).build()
+        )
+
         hudBtn = Button.builder(Component.literal(hudBtnText())) {
             TrackerConfig.data.showRecipeHud = !TrackerConfig.data.showRecipeHud
             TrackerConfig.save()
             hudBtn?.message = Component.literal(hudBtnText())
-        }.bounds(width / 2 - 144, panelY + panelH + 6, 138, 20).build()
+        }.bounds(bx + 102, by, 100, 20).build()
         addRenderableWidget(hudBtn!!)
 
         addRenderableWidget(
             Button.builder(CommonComponents.GUI_DONE) { onClose() }
-                .bounds(width / 2 + 6, panelY + panelH + 6, 138, 20)
+                .bounds(bx + 208, by, 96, 20)
                 .build()
         )
     }
@@ -369,7 +377,7 @@ class RecipesScreen(
             return
         }
 
-        val key = "${selected.skyblockId}:$targetAmount"
+        val key = "${selected.skyblockId}:$targetAmount:${recipes.repoGeneration}"
         if (cachedPlan == null || cachedPlanKey != key) {
             cachedPlan = recipes.buildCraftPlan(selected, targetAmount, catalogCache)
             cachedPlanKey = key
