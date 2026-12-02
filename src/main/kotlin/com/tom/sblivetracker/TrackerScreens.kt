@@ -3,6 +3,7 @@ package com.tom.sblivetracker
 import com.tom.sblivetracker.ui.ConfigCategory
 import com.tom.sblivetracker.ui.ConfigNode
 import com.tom.sblivetracker.ui.ConfigOption
+import com.tom.sblivetracker.ui.IslandChestsScreen
 import com.tom.sblivetracker.ui.ModConfigScreen
 import com.tom.sblivetracker.ui.ModMainScreen
 import com.tom.sblivetracker.ui.ModUiMeta
@@ -47,6 +48,11 @@ object TrackerScreens {
 
     fun createMainScreen(parent: Screen?): Screen =
         ModMainScreen(parent, meta) { main -> createConfigScreen(main) }
+
+    fun createChestsScreen(parent: Screen?): Screen? {
+        val tracker = islandChestsRef ?: return null
+        return IslandChestsScreen(parent, tracker)
+    }
 
     fun createConfigScreen(parent: Screen?): Screen {
         var updateBadge = AutoUpdater.downloadedVersion?.let { "MAJ $it prete" } ?: currentVersion()
@@ -140,6 +146,17 @@ object TrackerScreens {
                         title = "Coffres de l'ile (/is)",
                         defaultExpanded = true,
                         children = listOf(
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Explorer les coffres (/is)",
+                                    description = "Ouvre l'interface graphique avec la liste de tous tes items, la recherche et les coordonnees de chaque coffre.",
+                                    buttonLabel = { "Ouvrir" },
+                                    onPress = {
+                                        val mc = Minecraft.getInstance()
+                                        createChestsScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
+                                    }
+                                )
+                            ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
                                     title = "Indexer les coffres de l'ile",

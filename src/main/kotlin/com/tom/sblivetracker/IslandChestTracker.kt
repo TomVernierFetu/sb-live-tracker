@@ -270,10 +270,14 @@ class IslandChestTracker(
                 keys.add(ref.key)
             }
         }
-        highlightedFindKeys = keys
-        highlightExpireMs = if (keys.isEmpty()) 0L else System.currentTimeMillis() + 30_000L
-        chunkScanCooldown = 0
+        highlightChests(keys)
         return matches
+    }
+
+    fun highlightChests(keys: Collection<String>) {
+        highlightedFindKeys = keys.toSet()
+        highlightExpireMs = if (highlightedFindKeys.isEmpty()) 0L else System.currentTimeMillis() + 30_000L
+        chunkScanCooldown = 0
     }
 
     fun clearFindHighlights() {

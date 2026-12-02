@@ -14,7 +14,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.network.chat.Component
 
 object SbLiveTrackerMod : ClientModInitializer {
-    private enum class PendingScreen { NONE, MAIN, CONFIG }
+    private enum class PendingScreen { NONE, MAIN, CONFIG, CHESTS }
 
     private var pendingScreen = PendingScreen.NONE
 
@@ -42,6 +42,10 @@ object SbLiveTrackerMod : ClientModInitializer {
                 PendingScreen.CONFIG -> {
                     pendingScreen = PendingScreen.NONE
                     mc.gui.setScreen(TrackerScreens.createConfigScreen(null))
+                }
+                PendingScreen.CHESTS -> {
+                    pendingScreen = PendingScreen.NONE
+                    TrackerScreens.createChestsScreen(null)?.let { mc.gui.setScreen(it) }
                 }
                 PendingScreen.NONE -> Unit
             }
@@ -132,22 +136,29 @@ object SbLiveTrackerMod : ClientModInitializer {
                         ctx.source.sendFeedback(Component.literal(msg))
                         1
                     })
-                    .then(ClientCommands.literal("chests").executes { ctx ->
-                        val s = islandChests.summary()
-                        ctx.source.sendFeedback(
-                            Component.literal(
-                                "§a[SB Tracker]§f Ile : §e${s.chestCount}§f coffres | §b${s.totalItems}§f items (§7${s.uniqueItemTypes} types§f)"
-                            )
-                        )
-                        s.totalsByItem.take(5).forEach { item ->
-                            val first = item.chests.firstOrNull()
-                            val loc = if (first != null) " (${first.x}, ${first.y}, ${first.z})" else ""
-                            ctx.source.sendFeedback(
-                                Component.literal("  §7- §ex${item.totalCount} §f${item.name}§8$loc")
-                            )
-                        }
-                        1
-                    })
+                    .then(
+                        ClientCommands.literal("chests")
+                            .executes {
+                                pendingScreen = PendingScreen.CHESTS
+                                1
+                            }
+                            .then(ClientCommands.literal("info").executes { ctx ->
+                                val s = islandChests.summary()
+                                ctx.source.sendFeedback(
+                                    Component.literal(
+                                        "§a[SB Tracker]§f Ile : §e${s.chestCount}§f coffres | §b${s.totalItems}§f items (§7${s.uniqueItemTypes} types§f)"
+                                    )
+                                )
+                                s.totalsByItem.take(5).forEach { item ->
+                                    val first = item.chests.firstOrNull()
+                                    val loc = if (first != null) " (${first.x}, ${first.y}, ${first.z})" else ""
+                                    ctx.source.sendFeedback(
+                                        Component.literal("  §7- §ex${item.totalCount} §f${item.name}§8$loc")
+                                    )
+                                }
+                                1
+                            })
+                    )
                     .then(
                         ClientCommands.literal("find")
                             .then(
