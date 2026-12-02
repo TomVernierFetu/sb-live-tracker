@@ -10,6 +10,7 @@ version = property("mod_version") as String
 
 repositories {
     mavenCentral()
+    maven("https://maven.terraformersmc.com/")
 }
 
 dependencies {
@@ -17,6 +18,8 @@ dependencies {
     implementation("net.fabricmc:fabric-loader:${property("loader_version")}")
     implementation("net.fabricmc:fabric-language-kotlin:${property("fabric_kotlin_version")}")
     implementation("net.fabricmc.fabric-api:fabric-api:${property("fabric_api_version")}")
+
+    compileOnly("com.terraformersmc:modmenu:${property("modmenu_version")}")
 }
 
 tasks {

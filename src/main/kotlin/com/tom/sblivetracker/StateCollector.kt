@@ -104,6 +104,7 @@ class StateCollector(
 
     // Planifie une lecture differee de 5 ticks apres ouverture de menu pour attendre les paquets serveur
     fun onContainerOpen(title: String) {
+        if (!TrackerConfig.data.enabled || !TrackerConfig.data.trackMenus) return
         val cleanTitle = TextUtils.clean(title)
         val lower = cleanTitle.lowercase()
         if (trackedMenuKeywords.any { lower.contains(it) }) {
@@ -113,10 +114,11 @@ class StateCollector(
     }
 
     fun onWorldJoin() {
-        tickCounter = 35
+        tickCounter = (TrackerConfig.data.pollIntervalSeconds * 20 - 5).coerceAtLeast(0)
     }
 
     fun onTick(mc: Minecraft, force: Boolean = false) {
+        if (!force && !TrackerConfig.data.enabled) return
         val player = mc.player ?: return
         val level = mc.level ?: return
 
@@ -127,8 +129,9 @@ class StateCollector(
             captureOpenMenu(mc, pendingMenuTitle)
         }
 
+        val intervalTicks = TrackerConfig.data.pollIntervalSeconds.coerceIn(1, 10) * 20
         tickCounter++
-        if (!force && tickCounter < POLL_INTERVAL_TICKS) return
+        if (!force && tickCounter < intervalTicks) return
         tickCounter = 0
 
         val scoreboardObj = level.scoreboard.getDisplayObjective(DisplaySlot.SIDEBAR)
@@ -202,11 +205,13 @@ class StateCollector(
         ).mapIndexedNotNull { idx, slot -> summarizeItem(idx, player.getItemBySlot(slot)) }
 
         val invItems = ArrayList<ItemSummary>()
-        val invSize = minOf(player.inventory.containerSize, 36)
-        for (slot in 0 until invSize) {
-            val stack = player.inventory.getItem(slot)
-            if (!stack.isEmpty) {
-                summarizeItem(slot, stack)?.let { invItems.add(it) }
+        if (TrackerConfig.data.trackInventory) {
+            val invSize = minOf(player.inventory.containerSize, 36)
+            for (slot in 0 until invSize) {
+                val stack = player.inventory.getItem(slot)
+                if (!stack.isEmpty) {
+                    summarizeItem(slot, stack)?.let { invItems.add(it) }
+                }
             }
         }
 
@@ -327,9 +332,5 @@ class StateCollector(
         val name = TextUtils.clean(stack.hoverName.string)
         if (name.isEmpty()) return null
         return ItemSummary(slot = slot, name = name, skyblockId = TextUtils.skyblockId(stack), count = stack.count)
-    }
-
-    private companion object {
-        const val POLL_INTERVAL_TICKS = 40
     }
 }

@@ -15,6 +15,12 @@
         "adapter": "kotlin",
         "value": "com.tom.sblivetracker.SbLiveTrackerMod"
       }
+    ],
+    "modmenu": [
+      {
+        "adapter": "kotlin",
+        "value": "com.tom.sblivetracker.ModMenuIntegration"
+      }
     ]
   },
   "depends": {

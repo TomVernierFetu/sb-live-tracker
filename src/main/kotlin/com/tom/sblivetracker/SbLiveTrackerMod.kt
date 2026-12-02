@@ -13,17 +13,34 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.network.chat.Component
 
 object SbLiveTrackerMod : ClientModInitializer {
+    private enum class PendingScreen { NONE, MAIN, CONFIG }
+
+    private var pendingScreen = PendingScreen.NONE
+
     override fun onInitializeClient() {
+        TrackerConfig.load()
         val outputDir = FabricLoader.getInstance().configDir.resolve("sb-live-tracker")
         val writer = AsyncStateWriter(outputDir)
         val chatTracker = ChatTracker(writer)
         val collector = StateCollector(writer, chatTracker)
+        TrackerScreens.bind(chatTracker, collector)
 
         // Verification asynchrone des mises a jour au demarrage
         AutoUpdater.checkAsync()
 
-        // Lecture throttlee du client toutes les 2 secondes sans bloquer le rendu
+        // Lecture throttlee du client sans bloquer le rendu + ouverture differee du menu
         ClientTickEvents.END_CLIENT_TICK.register { mc ->
+            when (pendingScreen) {
+                PendingScreen.MAIN -> {
+                    pendingScreen = PendingScreen.NONE
+                    mc.gui.setScreen(TrackerScreens.createMainScreen(null))
+                }
+                PendingScreen.CONFIG -> {
+                    pendingScreen = PendingScreen.NONE
+                    mc.gui.setScreen(TrackerScreens.createConfigScreen(null))
+                }
+                PendingScreen.NONE -> Unit
+            }
             collector.onTick(mc)
         }
 
@@ -60,10 +77,18 @@ object SbLiveTrackerMod : ClientModInitializer {
             writer.shutdown()
         }
 
-        // Commandes locales /sbtracker status|flush|reset|update
+        // Commandes locales /sbtracker [config|status|flush|reset|update]
         ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
             dispatcher.register(
                 ClientCommands.literal("sbtracker")
+                    .executes {
+                        pendingScreen = PendingScreen.MAIN
+                        1
+                    }
+                    .then(ClientCommands.literal("config").executes {
+                        pendingScreen = PendingScreen.CONFIG
+                        1
+                    })
                     .then(ClientCommands.literal("status").executes { ctx ->
                         val s = chatTracker.sessionSnapshot()
                         val glaciteSuffix = if (s.glacitePowderGained > 0L) {

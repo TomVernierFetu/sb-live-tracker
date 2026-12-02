@@ -76,6 +76,7 @@ class ChatTracker(private val writer: AsyncStateWriter) {
 
     // Traite uniquement les messages pertinents sans ralentir le rendu du chat
     fun onGameMessage(rawText: String, isActionBar: Boolean) {
+        if (!TrackerConfig.data.enabled) return
         val clean = TextUtils.clean(rawText)
         if (clean.isEmpty()) return
 
@@ -98,6 +99,8 @@ class ChatTracker(private val writer: AsyncStateWriter) {
             chestsOpened.incrementAndGet()
             return
         }
+
+        if (!TrackerConfig.data.trackChatEvents) return
 
         when {
             rareDropRegex.containsMatchIn(clean) -> writer.logEvent("rare_drop", clean)
