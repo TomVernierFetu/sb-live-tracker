@@ -27,9 +27,17 @@ object SbLiveTrackerMod : ClientModInitializer {
             collector.onTick(mc)
         }
 
-        // Capture les gains de powder, l'action bar et les drops importants
+        // Lit l'ActionBar avant modification par les mods HUD, puis le chat normal apres filtrage
+        ClientReceiveMessageEvents.ALLOW_GAME.register { message, overlay ->
+            if (overlay) {
+                chatTracker.onGameMessage(message.string, true)
+            }
+            true
+        }
         ClientReceiveMessageEvents.GAME.register { message, overlay ->
-            chatTracker.onGameMessage(message.string, overlay)
+            if (!overlay) {
+                chatTracker.onGameMessage(message.string, false)
+            }
         }
 
         // Capture automatiquement les menus SkyBlock ouverts (HOTM, Forge, Maxwell, Sacks, etc.)
@@ -58,11 +66,16 @@ object SbLiveTrackerMod : ClientModInitializer {
                 ClientCommands.literal("sbtracker")
                     .then(ClientCommands.literal("status").executes { ctx ->
                         val s = chatTracker.sessionSnapshot()
+                        val glaciteSuffix = if (s.glacitePowderGained > 0L) {
+                            " | Glacite: §b+${s.glacitePowderGained}§f (${s.glacitePerHour}/h)"
+                        } else {
+                            ""
+                        }
                         ctx.source.sendFeedback(
                             Component.literal(
                                 "§a[SB Tracker]§f Session ${s.sessionMinutes}m | Coffres: §e${s.chestsOpened}§f | " +
                                     "Gemstone: §d+${s.gemstonePowderGained}§f (${s.gemstonePerHour}/h) | " +
-                                    "Mithril: §2+${s.mithrilPowderGained}§f (${s.mithrilPerHour}/h)"
+                                    "Mithril: §2+${s.mithrilPowderGained}§f (${s.mithrilPerHour}/h)$glaciteSuffix"
                             )
                         )
                         1

@@ -17,17 +17,19 @@ data class SessionStatsSnapshot(
     val chestsOpened: Int,
     val gemstonePowderGained: Long,
     val mithrilPowderGained: Long,
+    val glacitePowderGained: Long,
     val gemstonePerHour: Long,
-    val mithrilPerHour: Long
+    val mithrilPerHour: Long,
+    val glacitePerHour: Long
 )
 
 class ChatTracker(private val writer: AsyncStateWriter) {
     private val healthRegex = Regex("([\\d,]+/[\\d,]+)❤")
-    private val defenseRegex = Regex("([\\d,]+)❈ Defense")
-    private val manaRegex = Regex("([\\d,]+/[\\d,]+)✎ Mana")
-    private val drillFuelRegex = Regex("([\\d,]+/[\\d,]+k?) Drill Fuel")
+    private val defenseRegex = Regex("([\\d,]+)❈(?: Defense)?")
+    private val manaRegex = Regex("([\\d,]+/[\\d,]+)✎(?: Mana)?")
+    private val drillFuelRegex = Regex("([\\d,]+/[\\d,]+[kKmM]?) Drill Fuel")
 
-    private val powderChestRegex = Regex("You received \\+([\\d,]+) (Gemstone|Mithril|Glacite) Powder\\.", RegexOption.IGNORE_CASE)
+    private val powderChestRegex = Regex("You received \\+([\\d,]+) (Gemstone|Mithril|Glacite) Powder\\.?", RegexOption.IGNORE_CASE)
     private val chestFoundRegex = Regex("You uncovered a treasure chest!", RegexOption.IGNORE_CASE)
     private val rareDropRegex = Regex("^(RARE DROP!|CRAZY RARE DROP!|PRAY TO RNGESUS DROP!|INSANE DROP!) (.+)")
     private val levelUpRegex = Regex("^(SKILL LEVEL UP|HOTM TIER UP|SKYBLOCK LEVEL UP|SLAYER LEVEL UP)!? (.+)")
@@ -43,12 +45,14 @@ class ChatTracker(private val writer: AsyncStateWriter) {
     private val chestsOpened = AtomicInteger(0)
     private val gemstoneGained = AtomicLong(0L)
     private val mithrilGained = AtomicLong(0L)
+    private val glaciteGained = AtomicLong(0L)
 
     fun resetSession() {
         sessionStartMs = System.currentTimeMillis()
         chestsOpened.set(0)
         gemstoneGained.set(0L)
         mithrilGained.set(0L)
+        glaciteGained.set(0L)
     }
 
     fun sessionSnapshot(): SessionStatsSnapshot {
@@ -56,14 +60,17 @@ class ChatTracker(private val writer: AsyncStateWriter) {
         val elapsedMin = ((System.currentTimeMillis() - sessionStartMs) / 6000.0).toLong() / 10.0
         val gem = gemstoneGained.get()
         val mith = mithrilGained.get()
+        val glacite = glaciteGained.get()
         return SessionStatsSnapshot(
             sessionStartMs = sessionStartMs,
             sessionMinutes = elapsedMin,
             chestsOpened = chestsOpened.get(),
             gemstonePowderGained = gem,
             mithrilPowderGained = mith,
+            glacitePowderGained = glacite,
             gemstonePerHour = (gem / elapsedHours).toLong(),
-            mithrilPerHour = (mith / elapsedHours).toLong()
+            mithrilPerHour = (mith / elapsedHours).toLong(),
+            glacitePerHour = (glacite / elapsedHours).toLong()
         )
     }
 
@@ -79,9 +86,11 @@ class ChatTracker(private val writer: AsyncStateWriter) {
 
         powderChestRegex.find(clean)?.let { match ->
             val amount = match.groupValues[1].replace(",", "").toLongOrNull() ?: return
-            val kind = match.groupValues[2].lowercase()
-            if (kind == "gemstone") gemstoneGained.addAndGet(amount)
-            else if (kind == "mithril") mithrilGained.addAndGet(amount)
+            when (match.groupValues[2].lowercase()) {
+                "gemstone" -> gemstoneGained.addAndGet(amount)
+                "mithril" -> mithrilGained.addAndGet(amount)
+                "glacite" -> glaciteGained.addAndGet(amount)
+            }
             return
         }
 

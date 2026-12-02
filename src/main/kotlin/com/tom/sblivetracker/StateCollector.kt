@@ -2,6 +2,7 @@ package com.tom.sblivetracker
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
+import net.minecraft.client.multiplayer.PlayerInfo
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.scores.DisplaySlot
@@ -29,9 +30,13 @@ data class TrackerSnapshot(
     val area: String,
     val zone: String,
     val purse: String,
+    val bank: String,
     val bits: String,
     val motes: String,
     val copper: String,
+    val mithrilPowder: String,
+    val gemstonePowder: String,
+    val glacitePowder: String,
     val heldItem: ItemSummary?,
     val armor: List<ItemSummary>,
     val inventory: List<ItemSummary>,
@@ -47,9 +52,13 @@ data class TrackerSnapshot(
         area,
         zone,
         purse,
+        bank,
         bits,
         motes,
         copper,
+        mithrilPowder,
+        gemstonePowder,
+        glacitePowder,
         heldItem,
         armor,
         inventory,
@@ -61,7 +70,8 @@ data class TrackerSnapshot(
         actionBar.drillFuel,
         sessionStats.chestsOpened,
         sessionStats.gemstonePowderGained,
-        sessionStats.mithrilPowderGained
+        sessionStats.mithrilPowderGained,
+        sessionStats.glacitePowderGained
     )
 }
 
@@ -146,9 +156,13 @@ class StateCollector(
                 area = "",
                 zone = "",
                 purse = "",
+                bank = "",
                 bits = "",
                 motes = "",
                 copper = "",
+                mithrilPowder = "",
+                gemstonePowder = "",
+                glacitePowder = "",
                 heldItem = null,
                 armor = emptyList(),
                 inventory = emptyList(),
@@ -162,17 +176,22 @@ class StateCollector(
         }
 
         val tabLines = readTabLines(mc)
+        val nonEmptyTabLines = tabLines.filter { it.isNotEmpty() }
         val tabSections = groupTabSections(tabLines)
 
-        val areaLine = tabLines.firstOrNull { it.startsWith("Area: ") || it.startsWith("Dungeon: ") } ?: ""
+        val areaLine = nonEmptyTabLines.firstOrNull { it.startsWith("Area: ") || it.startsWith("Dungeon: ") } ?: ""
         val area = areaLine.substringAfter(": ", "")
-        val zone = sbLines.firstOrNull { it.startsWith("⏣ ") || it.startsWith("ф ") }?.drop(2)?.trim() ?: ""
+        val zone = extractZone(sbLines)
 
         val purse = extractScoreboardValue(sbLines, "Purse:")
             ?: extractScoreboardValue(sbLines, "Piggy:") ?: ""
+        val bank = extractScoreboardValue(nonEmptyTabLines, "Bank:") ?: ""
         val bits = extractScoreboardValue(sbLines, "Bits:") ?: ""
         val motes = extractScoreboardValue(sbLines, "Motes:") ?: ""
         val copper = extractScoreboardValue(sbLines, "Copper:") ?: ""
+        val mithrilPowder = extractPowder(sbLines, "Mithril")
+        val gemstonePowder = extractPowder(sbLines, "Gemstone")
+        val glacitePowder = extractPowder(sbLines, "Glacite")
 
         val held = summarizeItem(player.inventory.selectedSlot, player.inventory.getSelectedItem())
         val armor = listOf(
@@ -198,9 +217,13 @@ class StateCollector(
             area = area,
             zone = zone,
             purse = purse,
+            bank = bank,
             bits = bits,
             motes = motes,
             copper = copper,
+            mithrilPowder = mithrilPowder,
+            gemstonePowder = gemstonePowder,
+            glacitePowder = glacitePowder,
             heldItem = held,
             armor = armor,
             inventory = invItems,
@@ -237,28 +260,33 @@ class StateCollector(
         writer.submitMenus(cachedMenus)
     }
 
+    // Conserve l'ordre exact des colonnes Hypixel (tabListOrder puis nom de profil) et les lignes vides comme separateurs
     private fun readTabLines(mc: Minecraft): List<String> {
         val conn = mc.connection ?: return emptyList()
         return conn.listedOnlinePlayers
-            .sortedBy { it.tabListOrder }
-            .mapNotNull { info ->
-                val raw = info.tabListDisplayName?.string ?: return@mapNotNull null
-                val clean = TextUtils.clean(raw)
-                clean.takeIf { it.isNotEmpty() }
+            .sortedWith(compareBy<PlayerInfo>({ it.tabListOrder }, { it.profile.name.lowercase() }))
+            .map { info ->
+                val raw = info.tabListDisplayName?.string ?: ""
+                TextUtils.clean(raw)
             }
     }
 
-    // Regroupe uniquement les colonnes utiles du Tablist (Powders, Commissions, Forge, Pet, Skills, Dungeon)
+    // Regroupe uniquement les colonnes utiles du Tablist sans melanger deux colonnes voisines
     private fun groupTabSections(tabLines: List<String>): Map<String, List<String>> {
         val interestingPrefixes = listOf(
-            "Powders:", "Commissions:", "Forges:", "Crystal Hollows:",
-            "Pet:", "Skills:", "Profile:", "Active Effects:",
+            "Powders:", "Commissions:", "Forges:", "Crystal Hollows:", "Crystals:",
+            "Pet:", "Skills:", "Profile:", "Active Effects:", "Essence:",
             "Dungeon Stats:", "Discoveries:", "Puzzles:", "Secrets",
             "Server:", "Area:", "Dungeon:", "Garden:", "Jacob", "Election:"
         )
+        val stopPrefixes = listOf("Info", "Players (", "Account Info", "Server Info")
         val sections = linkedMapOf<String, MutableList<String>>()
         var currentHeader = "info"
         for (line in tabLines) {
+            if (line.isEmpty() || stopPrefixes.any { line.startsWith(it, ignoreCase = true) }) {
+                currentHeader = "info"
+                continue
+            }
             val matched = interestingPrefixes.firstOrNull { line.startsWith(it, ignoreCase = true) }
             if (matched != null) {
                 currentHeader = matched.removeSuffix(":").lowercase().replace(" ", "_")
@@ -274,6 +302,22 @@ class StateCollector(
         }
         return sections
     }
+
+    // Supporte les icones standards (⏣, ф) et les icones PUA (ex. Crystal Hollows ) devant le nom de zone
+    private fun extractZone(sbLines: List<String>): String {
+        val zoneLine = sbLines.firstOrNull { line ->
+            line.startsWith("⏣ ") ||
+                line.startsWith("ф ") ||
+                (line.length >= 3 && line[0] in '\uE000'..'\uF8FF' && line[1] == ' ' && !line.contains(':'))
+        } ?: return ""
+        return zoneLine.drop(2).trim()
+    }
+
+    private fun extractPowder(sbLines: List<String>, kind: String): String =
+        extractScoreboardValue(sbLines, "᠅ $kind:")
+            ?: extractScoreboardValue(sbLines, "$kind:")
+            ?: extractScoreboardValue(sbLines, "$kind Powder:")
+            ?: ""
 
     private fun extractScoreboardValue(lines: List<String>, prefix: String): String? =
         lines.firstOrNull { it.startsWith(prefix) }?.substringAfter(prefix)?.trim()
