@@ -1,0 +1,76 @@
+package com.tom.sblivetracker
+
+import net.fabricmc.api.ClientModInitializer
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
+import net.minecraft.network.chat.Component
+
+object SbLiveTrackerMod : ClientModInitializer {
+    override fun onInitializeClient() {
+        val outputDir = FabricLoader.getInstance().configDir.resolve("sb-live-tracker")
+        val writer = AsyncStateWriter(outputDir)
+        val chatTracker = ChatTracker(writer)
+        val collector = StateCollector(writer, chatTracker)
+
+        // Lecture throttlee du client toutes les 2 secondes sans bloquer le rendu
+        ClientTickEvents.END_CLIENT_TICK.register { mc ->
+            collector.onTick(mc)
+        }
+
+        // Capture les gains de powder, l'action bar et les drops importants
+        ClientReceiveMessageEvents.GAME.register { message, overlay ->
+            chatTracker.onGameMessage(message.string, overlay)
+        }
+
+        // Capture automatiquement les menus SkyBlock ouverts (HOTM, Forge, Maxwell, Sacks, etc.)
+        ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
+            if (screen is AbstractContainerScreen<*>) {
+                collector.onContainerOpen(screen.title.string)
+            }
+        }
+
+        ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
+            collector.onWorldJoin()
+        }
+
+        ClientLifecycleEvents.CLIENT_STOPPING.register {
+            writer.shutdown()
+        }
+
+        // Commandes locales /sbtracker status|flush|reset
+        ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
+            dispatcher.register(
+                ClientCommands.literal("sbtracker")
+                    .then(ClientCommands.literal("status").executes { ctx ->
+                        val s = chatTracker.sessionSnapshot()
+                        ctx.source.sendFeedback(
+                            Component.literal(
+                                "§a[SB Tracker]§f Session ${s.sessionMinutes}m | Coffres: §e${s.chestsOpened}§f | " +
+                                    "Gemstone: §d+${s.gemstonePowderGained}§f (${s.gemstonePerHour}/h) | " +
+                                    "Mithril: §2+${s.mithrilPowderGained}§f (${s.mithrilPerHour}/h)"
+                            )
+                        )
+                        1
+                    })
+                    .then(ClientCommands.literal("flush").executes { ctx ->
+                        collector.onTick(ctx.source.client, force = true)
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Snapshot sauvegarde dans config/sb-live-tracker/state.json"))
+                        1
+                    })
+                    .then(ClientCommands.literal("reset").executes { ctx ->
+                        chatTracker.resetSession()
+                        collector.onTick(ctx.source.client, force = true)
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Compteurs de session remis a zero."))
+                        1
+                    })
+            )
+        }
+    }
+}
