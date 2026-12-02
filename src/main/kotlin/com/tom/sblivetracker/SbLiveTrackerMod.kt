@@ -19,6 +19,9 @@ object SbLiveTrackerMod : ClientModInitializer {
         val chatTracker = ChatTracker(writer)
         val collector = StateCollector(writer, chatTracker)
 
+        // Verification asynchrone des mises a jour au demarrage
+        AutoUpdater.checkAsync()
+
         // Lecture throttlee du client toutes les 2 secondes sans bloquer le rendu
         ClientTickEvents.END_CLIENT_TICK.register { mc ->
             collector.onTick(mc)
@@ -36,15 +39,20 @@ object SbLiveTrackerMod : ClientModInitializer {
             }
         }
 
-        ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
+        ClientPlayConnectionEvents.JOIN.register { _, _, mc ->
             collector.onWorldJoin()
+            AutoUpdater.consumePendingNotification()?.let { ver ->
+                mc.gui.hud.chat.addClientSystemMessage(
+                    Component.literal("§a[SB Tracker]§f Mise a jour $ver telechargee ! Active au prochain lancement.")
+                )
+            }
         }
 
         ClientLifecycleEvents.CLIENT_STOPPING.register {
             writer.shutdown()
         }
 
-        // Commandes locales /sbtracker status|flush|reset
+        // Commandes locales /sbtracker status|flush|reset|update
         ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
             dispatcher.register(
                 ClientCommands.literal("sbtracker")
@@ -68,6 +76,16 @@ object SbLiveTrackerMod : ClientModInitializer {
                         chatTracker.resetSession()
                         collector.onTick(ctx.source.client, force = true)
                         ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Compteurs de session remis a zero."))
+                        1
+                    })
+                    .then(ClientCommands.literal("update").executes { ctx ->
+                        val mc = ctx.source.client
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Verification des mises a jour..."))
+                        AutoUpdater.checkAsync { msg ->
+                            mc.execute {
+                                mc.gui.hud.chat.addClientSystemMessage(Component.literal("§a[SB Tracker]§f $msg"))
+                            }
+                        }
                         1
                     })
             )
