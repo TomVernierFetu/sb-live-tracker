@@ -17,9 +17,13 @@ object TrackerScreens {
     @Volatile
     private var collectorRef: StateCollector? = null
 
-    fun bind(chatTracker: ChatTracker, collector: StateCollector) {
+    @Volatile
+    private var islandChestsRef: IslandChestTracker? = null
+
+    fun bind(chatTracker: ChatTracker, collector: StateCollector, islandChests: IslandChestTracker) {
         chatTrackerRef = chatTracker
         collectorRef = collector
+        islandChestsRef = islandChests
     }
 
     private val meta = ModUiMeta(
@@ -30,8 +34,8 @@ object TrackerScreens {
         configTarget = "sb-live-tracker",
         tips = listOf(
             "Tape /sbtracker pour ce menu ou /sbtracker config pour aller aux options.",
-            "Les fichiers state.json, menus.json et events.jsonl sont ecrits en asynchrone sans lag.",
-            "Ouvre ton HOTM, Forge ou Sacks en jeu pour mettre a jour menus.json instantanement.",
+            "Sur ton ile (/is), chaque coffre ouvert est indexe en direct dans island_chests.json.",
+            "Tape /sbtracker scan pour voir en rouge les coffres pas encore ouverts, ou /sbtracker find <nom>.",
             "Utilise /sbtracker status pour voir tes gains de session directement dans le chat."
         ),
         statusProvider = {
@@ -127,6 +131,55 @@ object TrackerScreens {
                                     description = "Journalise drops rares, commissions, forge et coffres dans events.jsonl.",
                                     getter = { TrackerConfig.data.trackChatEvents },
                                     setter = { TrackerConfig.data.trackChatEvents = it }
+                                )
+                            )
+                        )
+                    ),
+                    ConfigNode.Group(
+                        id = "island_chests",
+                        title = "Coffres de l'ile (/is)",
+                        defaultExpanded = true,
+                        children = listOf(
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Indexer les coffres de l'ile",
+                                    description = "Met a jour island_chests.json automatiquement a chaque ouverture ou modification d'un coffre sur Private Island.",
+                                    getter = { TrackerConfig.data.trackIslandChests },
+                                    setter = { TrackerConfig.data.trackIslandChests = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Surlignage 3D (Scan & Find)",
+                                    description = "Surligne en cyan les coffres trouves via /sbtracker find <item>.",
+                                    getter = { TrackerConfig.data.highlightFoundChests },
+                                    setter = { TrackerConfig.data.highlightFoundChests = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Info(
+                                    title = "Coffres indexes",
+                                    description = "Nombre total de coffres et d'items connus sur votre Private Island.",
+                                    badgeProvider = {
+                                        val s = islandChestsRef?.summary()
+                                        if (s == null) "0 coffre" else "${s.chestCount} coffres | ${s.totalItems}"
+                                    }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Mode Scan Visuel",
+                                    description = "Affiche en rouge les coffres pas encore ouverts sur l'ile et en vert ceux deja indexes.",
+                                    buttonLabel = { if (islandChestsRef?.scanModeEnabled == true) "Actif" else "Inactif" },
+                                    onPress = { islandChestsRef?.toggleScanMode() }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Vider le cache des coffres",
+                                    description = "Reinitialise island_chests.json pour refaire un inventaire propre.",
+                                    buttonLabel = { "Reset" },
+                                    onPress = { islandChestsRef?.clearCache() }
                                 )
                             )
                         )

@@ -1,5 +1,6 @@
 package com.tom.sblivetracker
 
+import com.mojang.brigadier.arguments.StringArgumentType
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
@@ -23,7 +24,10 @@ object SbLiveTrackerMod : ClientModInitializer {
         val writer = AsyncStateWriter(outputDir)
         val chatTracker = ChatTracker(writer)
         val collector = StateCollector(writer, chatTracker)
-        TrackerScreens.bind(chatTracker, collector)
+        val islandChests = IslandChestTracker(writer, collector)
+        islandChests.loadExisting()
+        islandChests.registerEvents()
+        TrackerScreens.bind(chatTracker, collector, islandChests)
 
         // Verification asynchrone des mises a jour au demarrage
         AutoUpdater.checkAsync()
@@ -42,6 +46,7 @@ object SbLiveTrackerMod : ClientModInitializer {
                 PendingScreen.NONE -> Unit
             }
             collector.onTick(mc)
+            islandChests.onTick(mc)
         }
 
         // Lit l'ActionBar avant modification par les mods HUD, puis le chat normal apres filtrage
@@ -57,10 +62,11 @@ object SbLiveTrackerMod : ClientModInitializer {
             }
         }
 
-        // Capture automatiquement les menus SkyBlock ouverts (HOTM, Forge, Maxwell, Sacks, etc.)
-        ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
+        // Capture automatiquement les menus SkyBlock ouverts et les coffres sur Private Island
+        ScreenEvents.AFTER_INIT.register { mc, screen, _, _ ->
             if (screen is AbstractContainerScreen<*>) {
                 collector.onContainerOpen(screen.title.string)
+                islandChests.onContainerScreenOpen(mc, screen)
             }
         }
 
@@ -114,6 +120,65 @@ object SbLiveTrackerMod : ClientModInitializer {
                         chatTracker.resetSession()
                         collector.onTick(ctx.source.client, force = true)
                         ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Compteurs de session remis a zero."))
+                        1
+                    })
+                    .then(ClientCommands.literal("scan").executes { ctx ->
+                        val active = islandChests.toggleScanMode()
+                        val msg = if (active) {
+                            "§a[SB Tracker]§f Mode Scan §aACTIVE§f : §cRouge§f = a ouvrir, §aVert§f = deja indexe."
+                        } else {
+                            "§a[SB Tracker]§f Mode Scan §cdesactive§f."
+                        }
+                        ctx.source.sendFeedback(Component.literal(msg))
+                        1
+                    })
+                    .then(ClientCommands.literal("chests").executes { ctx ->
+                        val s = islandChests.summary()
+                        ctx.source.sendFeedback(
+                            Component.literal(
+                                "§a[SB Tracker]§f Ile : §e${s.chestCount}§f coffres | §b${s.totalItems}§f items (§7${s.uniqueItemTypes} types§f)"
+                            )
+                        )
+                        s.totalsByItem.take(5).forEach { item ->
+                            val first = item.chests.firstOrNull()
+                            val loc = if (first != null) " (${first.x}, ${first.y}, ${first.z})" else ""
+                            ctx.source.sendFeedback(
+                                Component.literal("  §7- §ex${item.totalCount} §f${item.name}§8$loc")
+                            )
+                        }
+                        1
+                    })
+                    .then(
+                        ClientCommands.literal("find")
+                            .then(
+                                ClientCommands.argument("query", StringArgumentType.greedyString())
+                                    .executes { ctx ->
+                                        val query = StringArgumentType.getString(ctx, "query")
+                                        val matches = islandChests.findItems(query)
+                                        if (matches.isEmpty()) {
+                                            ctx.source.sendFeedback(
+                                                Component.literal("§a[SB Tracker]§f Aucun item trouve pour §e$query§f dans les coffres scannes.")
+                                            )
+                                        } else {
+                                            ctx.source.sendFeedback(
+                                                Component.literal("§a[SB Tracker]§f Resultats pour §b$query§f (coffres surlignes en cyan 30s) :")
+                                            )
+                                            matches.take(8).forEach { item ->
+                                                val locs = item.chests.take(3).joinToString(", ") {
+                                                    "[${it.x}, ${it.y}, ${it.z} x${it.count}]"
+                                                }
+                                                ctx.source.sendFeedback(
+                                                    Component.literal("  §ex${item.totalCount} §f${item.name} §7-> $locs")
+                                                )
+                                            }
+                                        }
+                                        1
+                                    }
+                            )
+                    )
+                    .then(ClientCommands.literal("clearfind").executes { ctx ->
+                        islandChests.clearFindHighlights()
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Surlignage /find efface."))
                         1
                     })
                     .then(ClientCommands.literal("update").executes { ctx ->

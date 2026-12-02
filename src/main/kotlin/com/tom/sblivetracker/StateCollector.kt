@@ -102,6 +102,36 @@ class StateCollector(
     private var pendingMenuTicks = -1
     private var pendingMenuTitle = ""
 
+    @Volatile
+    private var cachedArea: String = ""
+
+    @Volatile
+    private var cachedZone: String = ""
+
+    // Indique rapidement si le joueur est sur son ile privee Hypixel SkyBlock
+    fun isOnPrivateIsland(mc: Minecraft): Boolean {
+        val level = mc.level ?: return false
+        val scoreboardObj = level.scoreboard.getDisplayObjective(DisplaySlot.SIDEBAR) ?: return false
+        if (scoreboardObj.name != "SBScoreboard") return false
+        if (cachedArea.equals("Private Island", ignoreCase = true) ||
+            cachedZone.equals("Your Island", ignoreCase = true)
+        ) {
+            return true
+        }
+        val sbHit = level.scoreboard.listPlayerScores(scoreboardObj).any { entry ->
+            if (entry.isHidden) return@any false
+            val team = level.scoreboard.getPlayersTeam(entry.owner)
+            val line = TextUtils.clean(PlayerTeam.formatNameForTeam(team, entry.ownerName()).string)
+            line.contains("Your Island", ignoreCase = true)
+        }
+        if (sbHit) return true
+        val conn = mc.connection ?: return false
+        return conn.listedOnlinePlayers.any { info ->
+            val raw = info.tabListDisplayName?.string ?: return@any false
+            TextUtils.clean(raw).startsWith("Area: Private Island", ignoreCase = true)
+        }
+    }
+
     // Planifie une lecture differee de 5 ticks apres ouverture de menu pour attendre les paquets serveur
     fun onContainerOpen(title: String) {
         if (!TrackerConfig.data.enabled || !TrackerConfig.data.trackMenus) return
@@ -152,6 +182,8 @@ class StateCollector(
         }
 
         if (!inSkyblock) {
+            cachedArea = ""
+            cachedZone = ""
             val minimal = TrackerSnapshot(
                 updatedAtMs = System.currentTimeMillis(),
                 playerName = player.gameProfile.name,
@@ -185,6 +217,8 @@ class StateCollector(
         val areaLine = nonEmptyTabLines.firstOrNull { it.startsWith("Area: ") || it.startsWith("Dungeon: ") } ?: ""
         val area = areaLine.substringAfter(": ", "")
         val zone = extractZone(sbLines)
+        cachedArea = area
+        cachedZone = zone
 
         val purse = extractScoreboardValue(sbLines, "Purse:")
             ?: extractScoreboardValue(sbLines, "Piggy:") ?: ""

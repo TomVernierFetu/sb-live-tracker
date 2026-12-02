@@ -7,6 +7,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.Objects
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -19,11 +20,13 @@ class AsyncStateWriter(private val baseDir: Path) {
 
     private val stateFile: Path = baseDir.resolve("state.json")
     private val menusFile: Path = baseDir.resolve("menus.json")
+    private val islandChestsFile: Path = baseDir.resolve("island_chests.json")
     private val eventsFile: Path = baseDir.resolve("events.jsonl")
 
     private val recentEvents = ArrayDeque<String>(MAX_EVENTS)
     private var lastStateBodyHash: Int = 0
     private var lastMenusHash: Int = 0
+    private var lastIslandChestsHash: Int = 0
     private var initialized = false
 
     private fun ensureDir() {
@@ -68,6 +71,29 @@ class AsyncStateWriter(private val baseDir: Path) {
             runCatching {
                 ensureDir()
                 writeAtomic(menusFile, gson.toJson(copy))
+            }
+        }
+    }
+
+    // Charge le cache des coffres de l'ile au demarrage s'il existe
+    fun loadIslandChests(): IslandChestsSnapshot? {
+        if (!Files.exists(islandChestsFile)) return null
+        return runCatching {
+            val raw = Files.readString(islandChestsFile, StandardCharsets.UTF_8)
+            gson.fromJson(raw, IslandChestsSnapshot::class.java)
+        }.getOrNull()
+    }
+
+    // Sauvegarde de maniere atomique les coffres indexes sur l'ile privee
+    fun submitIslandChests(snapshot: IslandChestsSnapshot, force: Boolean = false) {
+        val hash = Objects.hash(snapshot.chestCount, snapshot.totalItems, snapshot.chests)
+        if (!force && hash == lastIslandChestsHash) return
+        lastIslandChestsHash = hash
+
+        executor.execute {
+            runCatching {
+                ensureDir()
+                writeAtomic(islandChestsFile, gson.toJson(snapshot))
             }
         }
     }
