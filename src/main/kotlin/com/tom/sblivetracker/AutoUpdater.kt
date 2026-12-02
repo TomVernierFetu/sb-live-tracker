@@ -44,6 +44,14 @@ object AutoUpdater {
         return ver
     }
 
+    private data class ReleaseCandidate(
+        val tagName: String,
+        val assetName: String,
+        val downloadUrl: String
+    )
+
+    private val atomTitleRegex = Regex("<title>([^<]+)</title>")
+
     private fun checkAndDownload(onStatus: ((String) -> Unit)?) {
         val container = FabricLoader.getInstance().getModContainer(MOD_ID).orElse(null) ?: return
         val origin = container.origin
@@ -59,22 +67,18 @@ object AutoUpdater {
         val includeBeta = TrackerConfig.isBetaChannel()
         val channelLabel = if (includeBeta) "Beta" else "Stable"
 
-        val root = findTargetRelease(includeBeta, currentVer, onStatus) ?: return
-        val tagName = root.get("tag_name")?.asString ?: return
-        if (compareSemver(tagName, currentVer) <= 0) {
+        val candidate = findTargetRelease(includeBeta, currentVer, onStatus) ?: return
+        if (compareSemver(candidate.tagName, currentVer) <= 0) {
             onStatus?.invoke("Deja a jour ($currentVer | $channelLabel).")
             return
         }
 
-        val asset = selectJarAsset(root) ?: return
-        val assetName = asset.get("name").asString
-        val downloadUrl = asset.get("browser_download_url").asString
-        val targetJar = modsDir.resolve(assetName)
-        val tmpJar = modsDir.resolve("$assetName.part")
+        val targetJar = modsDir.resolve(candidate.assetName)
+        val tmpJar = modsDir.resolve("${candidate.assetName}.part")
 
-        if (!downloadFile(downloadUrl, tmpJar)) {
+        if (!downloadFile(candidate.downloadUrl, tmpJar)) {
             runCatching { Files.deleteIfExists(tmpJar) }
-            onStatus?.invoke("Echec du telechargement de $tagName.")
+            onStatus?.invoke("Echec du telechargement de ${candidate.tagName}.")
             return
         }
 
@@ -82,19 +86,29 @@ object AutoUpdater {
         if (targetJar != currentJar) {
             scheduleOldJarDeletion(currentJar)
         }
-        downloadedVersion = tagName
+        downloadedVersion = candidate.tagName
         notifiedInGame = false
-        onStatus?.invoke("Mise a jour $tagName ($channelLabel) telechargee ! Active au prochain lancement.")
+        onStatus?.invoke("Mise a jour ${candidate.tagName} ($channelLabel) telechargee ! Active au prochain lancement.")
     }
 
-    private fun findTargetRelease(includeBeta: Boolean, currentVer: String, onStatus: ((String) -> Unit)?): JsonObject? {
+    private fun toCandidate(rel: JsonObject): ReleaseCandidate? {
+        val tag = rel.get("tag_name")?.asString ?: return null
+        val asset = selectJarAsset(rel) ?: return null
+        val name = asset.get("name")?.asString ?: return null
+        val url = asset.get("browser_download_url")?.asString ?: return null
+        return ReleaseCandidate(tag, name, url)
+    }
+
+    private fun findTargetRelease(includeBeta: Boolean, currentVer: String, onStatus: ((String) -> Unit)?): ReleaseCandidate? {
         val channelLabel = if (includeBeta) "Beta" else "Stable"
-        var best: JsonObject? = null
+        var best: ReleaseCandidate? = null
         var anyNetworkSuccess = false
 
         fetchJson("https://api.github.com/repos/$REPO/releases?per_page=15")?.let { json ->
             anyNetworkSuccess = true
-            best = selectReleaseFromList(json, includeBeta)
+            selectReleaseFromList(json, includeBeta)?.let { rel ->
+                best = toCandidate(rel)
+            }
         }
 
         // Fallback Stable via /releases/latest si l'index /releases a du retard
@@ -103,7 +117,7 @@ object AutoUpdater {
                 anyNetworkSuccess = true
                 val rel = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
                 if (rel != null && isEligibleRelease(rel, includeBeta = false)) {
-                    best = pickNewerRelease(best, rel)
+                    best = pickNewerCandidate(best, toCandidate(rel))
                 }
             }
         }
@@ -113,16 +127,22 @@ object AutoUpdater {
             anyNetworkSuccess = true
             val bestTag = selectBestTag(tagsJson, includeBeta)
             if (bestTag != null) {
-                val bestKnownVer = best?.get("tag_name")?.asString ?: currentVer
+                val bestKnownVer = best?.tagName ?: currentVer
                 if (compareSemver(bestTag, bestKnownVer) > 0) {
                     fetchJson("https://api.github.com/repos/$REPO/releases/tags/$bestTag")?.let { relJson ->
                         val rel = runCatching { JsonParser.parseString(relJson).asJsonObject }.getOrNull()
                         if (rel != null && isEligibleRelease(rel, includeBeta)) {
-                            best = pickNewerRelease(best, rel)
+                            best = pickNewerCandidate(best, toCandidate(rel))
                         }
                     }
                 }
             }
+        }
+
+        // Fallback Flux Atom GitHub (evite la limite 60 req/h de api.github.com)
+        fetchAtomCandidate(includeBeta, best?.tagName ?: currentVer)?.let { (atomReachable, atomCand) ->
+            if (atomReachable) anyNetworkSuccess = true
+            best = pickNewerCandidate(best, atomCand)
         }
 
         if (!anyNetworkSuccess) {
@@ -136,6 +156,28 @@ object AutoUpdater {
         return best
     }
 
+    private fun fetchAtomCandidate(includeBeta: Boolean, minVer: String): Pair<Boolean, ReleaseCandidate?>? {
+        val atom = fetchText("https://github.com/$REPO/releases.atom", "application/atom+xml,application/xml,text/xml")
+            ?: return null
+        val tags = atomTitleRegex.findAll(atom)
+            .map { it.groupValues[1].trim() }
+            .filter {
+                it.length >= 2 && it[0].equals('v', ignoreCase = true) && it[1].isDigit() &&
+                    (includeBeta || !isBetaTagName(it))
+            }
+            .toList()
+        val bestTag = tags.maxWithOrNull { a, b -> compareSemver(a, b) } ?: return (true to null)
+        if (compareSemver(bestTag, minVer) <= 0) return (true to null)
+        val cleanVer = bestTag.removePrefix("v").removePrefix("V")
+        val assetName = "$MOD_ID-$cleanVer+$MC_TARGET.jar"
+        val url = "https://github.com/$REPO/releases/download/$bestTag/$assetName"
+        return if (headExists(url)) {
+            true to ReleaseCandidate(bestTag, assetName, url)
+        } else {
+            true to null
+        }
+    }
+
     private fun isBetaTagName(tag: String): Boolean =
         tag.contains("-beta", ignoreCase = true) || tag.contains("-alpha", ignoreCase = true)
 
@@ -147,11 +189,10 @@ object AutoUpdater {
         return !isDraft && (includeBeta || !isBeta) && selectJarAsset(rel) != null
     }
 
-    private fun pickNewerRelease(a: JsonObject?, b: JsonObject): JsonObject {
+    private fun pickNewerCandidate(a: ReleaseCandidate?, b: ReleaseCandidate?): ReleaseCandidate? {
+        if (b == null) return a
         if (a == null) return b
-        val tagA = a.get("tag_name")?.asString.orEmpty()
-        val tagB = b.get("tag_name")?.asString.orEmpty()
-        return if (compareSemver(tagB, tagA) > 0) b else a
+        return if (compareSemver(b.tagName, a.tagName) > 0) b else a
     }
 
     private fun selectReleaseFromList(releasesJson: String, includeBeta: Boolean): JsonObject? {
@@ -191,11 +232,17 @@ object AutoUpdater {
             Files.list(modsDir).use { stream ->
                 stream.filter { path ->
                     val name = path.fileName.toString()
-                    name.startsWith("$MOD_ID-") && name.endsWith(".jar") && name != keepName
+                    name.startsWith("$MOD_ID-") && name != keepName &&
+                        (name.endsWith(".jar") || name.endsWith(".jar.part"))
                 }.forEach { oldPath ->
-                    val oldVer = oldPath.fileName.toString().removePrefix("$MOD_ID-").removeSuffix(".jar")
-                    if (compareSemver(oldVer, keepVer) < 0) {
+                    val name = oldPath.fileName.toString()
+                    if (name.endsWith(".jar.part")) {
                         runCatching { Files.deleteIfExists(oldPath) }
+                    } else {
+                        val oldVer = name.removePrefix("$MOD_ID-").removeSuffix(".jar")
+                        if (compareSemver(oldVer, keepVer) < 0) {
+                            runCatching { Files.deleteIfExists(oldPath) }
+                        }
                     }
                 }
             }
@@ -203,22 +250,33 @@ object AutoUpdater {
     }
 
     private fun scheduleOldJarDeletion(oldJar: Path) {
-        val isWindows = System.getProperty("os.name").lowercase().contains("win")
-        if (!isWindows) {
-            runCatching { Files.deleteIfExists(oldJar) }
-        }
+        // Ne jamais supprimer le .jar actif pendant que le jeu tourne (evite NoSuchFileException Fabric)
         runCatching { oldJar.toFile().deleteOnExit() }
     }
 
-    private fun fetchJson(url: String): String? = runCatching {
+    private fun fetchJson(url: String): String? =
+        fetchText(url, "application/vnd.github+json")
+
+    private fun fetchText(url: String, accept: String): String? = runCatching {
         val conn = URI(url).toURL().openConnection() as HttpURLConnection
         conn.connectTimeout = 4000
         conn.readTimeout = 4000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("Accept", accept)
         conn.setRequestProperty("User-Agent", "$MOD_ID-Updater/1.0")
         if (conn.responseCode != 200) return null
         conn.inputStream.bufferedReader().use { it.readText() }
     }.getOrNull()
+
+    private fun headExists(url: String): Boolean = runCatching {
+        val conn = URI(url).toURL().openConnection() as HttpURLConnection
+        conn.requestMethod = "HEAD"
+        conn.connectTimeout = 4000
+        conn.readTimeout = 4000
+        conn.instanceFollowRedirects = false
+        conn.setRequestProperty("User-Agent", "$MOD_ID-Updater/1.0")
+        conn.responseCode in listOf(200, 301, 302, 303, 307, 308)
+    }.getOrDefault(false)
 
     private fun downloadFile(url: String, dest: Path): Boolean = runCatching {
         val conn = URI(url).toURL().openConnection() as HttpURLConnection

@@ -29,8 +29,10 @@ object SbLiveTrackerMod : ClientModInitializer {
         islandChests.registerEvents()
         TrackerScreens.bind(chatTracker, collector, islandChests)
 
-        // Verification asynchrone des mises a jour au demarrage
-        AutoUpdater.checkAsync()
+        // Verification asynchrone apres initialisation complete de Fabric/ressources
+        ClientLifecycleEvents.CLIENT_STARTED.register {
+            AutoUpdater.checkAsync()
+        }
 
         // Lecture throttlee du client sans bloquer le rendu + ouverture differee du menu
         ClientTickEvents.END_CLIENT_TICK.register { mc ->
