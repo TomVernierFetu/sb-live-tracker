@@ -13,6 +13,7 @@ data class TrackerConfigData(
     var trackMenus: Boolean = true,
     var trackChatEvents: Boolean = true,
     var trackIslandChests: Boolean = true,
+    var trackStorages: Boolean = true,
     var highlightFoundChests: Boolean = true,
     var updateChannel: String = "stable"
 )

@@ -9,14 +9,11 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.core.BlockPos
-import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.gizmos.GizmoStyle
 import net.minecraft.gizmos.Gizmos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionResult
-import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
-import net.minecraft.world.item.Items
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.BarrelBlock
 import net.minecraft.world.level.block.ChestBlock
@@ -337,11 +334,9 @@ class IslandChestTracker(
             if (stack.isEmpty) continue
             val name = TextUtils.clean(stack.hoverName.string)
             if (name.isEmpty() || name == " ") continue
-            val id = TextUtils.skyblockId(stack)
-            val lore = TextUtils.loreLines(stack, maxLines = 10)
-            val mcId = BuiltInRegistries.ITEM.getKey(stack.item).toString()
-            val summary = ItemSummary(slot = i, name = name, skyblockId = id, count = stack.count, lore = lore, mcItemId = mcId)
-            val (groupKey, _) = classifyItemGroup(summary)
+            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 10) ?: continue
+            if (summary.name == " ") continue
+            val (groupKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
             liveIcons[groupKey] = stack.copyWithCount(1)
             items.add(summary)
         }
@@ -463,7 +458,7 @@ class IslandChestTracker(
         val grouped = LinkedHashMap<String, MutableList<ItemSummary>>()
         val names = LinkedHashMap<String, String>()
         for (item in chest.items) {
-            val (key, dispName) = classifyItemGroup(item)
+            val (key, dispName) = TextUtils.classifyItemGroup(item.skyblockId, item.name, item.lore)
             names.putIfAbsent(key, dispName)
             grouped.getOrPut(key) { ArrayList() }.add(item)
         }
@@ -482,74 +477,8 @@ class IslandChestTracker(
     }
 
     // Fournit une icone Minecraft fidele (live si le coffre a ete ouvert, sinon par mcItemId / skyblockId)
-    fun iconStackFor(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack {
-        liveIcons[groupKey]?.let { if (!it.isEmpty) return it }
-        if (mcItemId.isNotEmpty()) {
-            Identifier.tryParse(mcItemId)?.let { id ->
-                val item = BuiltInRegistries.ITEM.getValue(id)
-                if (item != Items.AIR) return ItemStack(item)
-            }
-        }
-        return ItemStack(fallbackItemFor(skyblockId, name))
-    }
-
-    private fun fallbackItemFor(skyblockId: String, name: String): Item {
-        val id = skyblockId.uppercase()
-        val n = name.lowercase()
-        return when {
-            id == "ENCHANTED_BOOK" -> Items.ENCHANTED_BOOK
-            id == "POTION" || n.contains("potion") -> Items.POTION
-            id == "RUNE" || n.contains("rune") -> Items.AMETHYST_SHARD
-            id == "PET" -> Items.BONE
-            id == "SLUDGE_JUICE" -> Items.SLIME_BALL
-            id.contains("GOLD") -> Items.GOLD_INGOT
-            id.contains("IRON_TRAPDOOR") -> Items.IRON_TRAPDOOR
-            id.contains("IRON") -> Items.IRON_INGOT
-            id.contains("DIAMOND") -> Items.DIAMOND
-            id.contains("MITHRIL") -> Items.PRISMARINE_CRYSTALS
-            id.contains("COAL") -> Items.COAL
-            id.contains("REDSTONE") -> Items.REDSTONE
-            id.contains("WOOD") || n.contains("planks") -> Items.OAK_PLANKS
-            id.contains("LOG") -> Items.OAK_LOG
-            id.contains("STEP") || n.contains("slab") -> Items.OAK_SLAB
-            id.contains("STAIRS") -> Items.STONE_BRICK_STAIRS
-            id.contains("TRAP_DOOR") || n.contains("trapdoor") -> Items.OAK_TRAPDOOR
-            id == "STICK" -> Items.STICK
-            id == "DIRT" -> Items.DIRT
-            id == "COBBLESTONE" -> Items.COBBLESTONE
-            id == "WHEAT" -> Items.WHEAT
-            id.contains("POTATO") -> Items.POTATO
-            id.contains("GLASS_PANE") -> Items.GLASS_PANE
-            id.contains("GLASS") -> Items.GLASS
-            id.contains("CLAY") || n.contains("terracotta") -> Items.TERRACOTTA
-            id.contains("EXP_BOTTLE") -> Items.EXPERIENCE_BOTTLE
-            id.contains("COMPASS") -> Items.COMPASS
-            id.contains("BAIT") -> Items.PRISMARINE_SHARD
-            id.contains("BOOTS") -> Items.NETHERITE_BOOTS
-            id.contains("TROUSERS") || id.contains("LEGGINGS") -> Items.DIAMOND_LEGGINGS
-            id.contains("CHESTPLATE") -> Items.DIAMOND_CHESTPLATE
-            id.contains("HELMET") -> Items.DIAMOND_HELMET
-            id.contains("_THE_FISH") -> Items.COD
-            id.contains("ORB") -> Items.ENDER_EYE
-            id.contains("TORCH") -> Items.TORCH
-            else -> Items.CHEST
-        }
-    }
-
-    private fun classifyItemGroup(item: ItemSummary): Pair<String, String> {
-        val sbId = item.skyblockId
-        if (sbId == "ENCHANTED_BOOK") {
-            val enchant = item.lore.firstOrNull { line ->
-                line.isNotBlank() && !line.equals("Combinable in Anvil", ignoreCase = true)
-            }
-            val dispName = if (enchant != null) "Enchanted Book ($enchant)" else item.name
-            return "ENCHANTED_BOOK|${dispName.lowercase()}" to dispName
-        }
-        if (sbId.isEmpty() || sbId in variantSplitIds) {
-            return "$sbId|${item.name.lowercase()}" to item.name
-        }
-        return sbId to item.name
-    }
+    fun iconStackFor(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack =
+        TextUtils.resolveIconStack(groupKey, skyblockId, name, mcItemId, liveIcons)
 
     private fun buildSnapshot(playerName: String): IslandChestsSnapshot {
         val byItemKey = LinkedHashMap<String, MutableList<IslandItemChestRef>>()
@@ -561,7 +490,7 @@ class IslandChestTracker(
             val perChestCounts = LinkedHashMap<String, Int>()
             for (item in chest.items) {
                 totalCount += item.count
-                val (itemKey, dispName) = classifyItemGroup(item)
+                val (itemKey, dispName) = TextUtils.classifyItemGroup(item.skyblockId, item.name, item.lore)
                 itemMeta.putIfAbsent(itemKey, item)
                 itemNames.putIfAbsent(itemKey, dispName)
                 perChestCounts[itemKey] = (perChestCounts[itemKey] ?: 0) + item.count
@@ -607,10 +536,6 @@ class IslandChestTracker(
     private fun rebuildAndSave(playerName: String) {
         latestSnapshot = buildSnapshot(playerName)
         writer.submitIslandChests(latestSnapshot)
-    }
-
-    private companion object {
-        val variantSplitIds = setOf("POTION", "RUNE", "PET", "NEW_YEAR_CAKE", "ATTRIBUTE_SHARD", "ABICASE")
     }
 
     private fun hasActiveFindHighlights(): Boolean =

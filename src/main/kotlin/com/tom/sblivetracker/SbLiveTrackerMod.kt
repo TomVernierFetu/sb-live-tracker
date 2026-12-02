@@ -25,9 +25,11 @@ object SbLiveTrackerMod : ClientModInitializer {
         val chatTracker = ChatTracker(writer)
         val collector = StateCollector(writer, chatTracker)
         val islandChests = IslandChestTracker(writer, collector)
+        val storages = StorageTracker(writer)
         islandChests.loadExisting()
         islandChests.registerEvents()
-        TrackerScreens.bind(chatTracker, collector, islandChests)
+        storages.loadExisting()
+        TrackerScreens.bind(chatTracker, collector, islandChests, storages)
 
         // Verification asynchrone apres initialisation complete de Fabric/ressources
         ClientLifecycleEvents.CLIENT_STARTED.register {
@@ -53,6 +55,7 @@ object SbLiveTrackerMod : ClientModInitializer {
             }
             collector.onTick(mc)
             islandChests.onTick(mc)
+            storages.onTick(mc)
         }
 
         // Lit l'ActionBar avant modification par les mods HUD, puis le chat normal apres filtrage
@@ -68,11 +71,12 @@ object SbLiveTrackerMod : ClientModInitializer {
             }
         }
 
-        // Capture automatiquement les menus SkyBlock ouverts et les coffres sur Private Island
+        // Capture automatiquement les menus SkyBlock, les coffres sur l'ile et les stockages joueur
         ScreenEvents.AFTER_INIT.register { mc, screen, _, _ ->
             if (screen is AbstractContainerScreen<*>) {
                 collector.onContainerOpen(screen.title.string)
                 islandChests.onContainerScreenOpen(mc, screen)
+                storages.onContainerScreenOpen(mc, screen)
             }
         }
 
@@ -161,24 +165,39 @@ object SbLiveTrackerMod : ClientModInitializer {
                                 1
                             })
                     )
+                    .then(ClientCommands.literal("storage").executes {
+                        pendingScreen = PendingScreen.CHESTS
+                        1
+                    })
+                    .then(ClientCommands.literal("ae2").executes {
+                        pendingScreen = PendingScreen.CHESTS
+                        1
+                    })
                     .then(
                         ClientCommands.literal("find")
                             .then(
                                 ClientCommands.argument("query", StringArgumentType.greedyString())
                                     .executes { ctx ->
                                         val query = StringArgumentType.getString(ctx, "query")
-                                        val matches = islandChests.findItems(query)
+                                        val catalog = storages.buildUnifiedCatalog(ctx.source.client, islandChests)
+                                        val q = query.trim().lowercase()
+                                        val matches = catalog.filter {
+                                            it.name.lowercase().contains(q) || it.skyblockId.lowercase().contains(q)
+                                        }
+                                        val chestKeys = matches.flatMap { it.islandChestKeys }.distinct()
+                                        islandChests.highlightChests(chestKeys)
                                         if (matches.isEmpty()) {
                                             ctx.source.sendFeedback(
-                                                Component.literal("§a[SB Tracker]§f Aucun item trouve pour §e$query§f dans les coffres scannes.")
+                                                Component.literal("§a[SB Tracker]§f Aucun item trouve pour §e$query§f dans tout ton stockage.")
                                             )
                                         } else {
+                                            val suffix = if (chestKeys.isNotEmpty()) " (coffres ile surlignes 30s)" else ""
                                             ctx.source.sendFeedback(
-                                                Component.literal("§a[SB Tracker]§f Resultats pour §b$query§f (coffres surlignes en cyan 30s) :")
+                                                Component.literal("§a[SB Tracker]§f Resultats globaux pour §b$query§f$suffix :")
                                             )
                                             matches.take(8).forEach { item ->
-                                                val locs = item.chests.take(3).joinToString(", ") {
-                                                    "[${it.x}, ${it.y}, ${it.z} x${it.count}]"
+                                                val locs = item.sources.take(3).joinToString(", ") {
+                                                    "${it.category.badgeColor}[${it.sourceLabel} x${it.count}]"
                                                 }
                                                 ctx.source.sendFeedback(
                                                     Component.literal("  §ex${item.totalCount} §f${item.name} §7-> $locs")

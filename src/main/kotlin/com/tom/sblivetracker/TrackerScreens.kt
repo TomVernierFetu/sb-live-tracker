@@ -21,10 +21,19 @@ object TrackerScreens {
     @Volatile
     private var islandChestsRef: IslandChestTracker? = null
 
-    fun bind(chatTracker: ChatTracker, collector: StateCollector, islandChests: IslandChestTracker) {
+    @Volatile
+    private var storagesRef: StorageTracker? = null
+
+    fun bind(
+        chatTracker: ChatTracker,
+        collector: StateCollector,
+        islandChests: IslandChestTracker,
+        storages: StorageTracker
+    ) {
         chatTrackerRef = chatTracker
         collectorRef = collector
         islandChestsRef = islandChests
+        storagesRef = storages
     }
 
     private val meta = ModUiMeta(
@@ -51,7 +60,8 @@ object TrackerScreens {
 
     fun createChestsScreen(parent: Screen?): Screen? {
         val tracker = islandChestsRef ?: return null
-        return IslandChestsScreen(parent, tracker)
+        val storages = storagesRef ?: return null
+        return IslandChestsScreen(parent, tracker, storages)
     }
 
     fun createConfigScreen(parent: Screen?): Screen {
@@ -148,8 +158,8 @@ object TrackerScreens {
                         children = listOf(
                             ConfigNode.Option(
                                 ConfigOption.Action(
-                                    title = "Explorer les coffres (/is)",
-                                    description = "Ouvre l'interface graphique avec la liste de tous tes items, la recherche et les coordonnees de chaque coffre.",
+                                    title = "Terminal Stockage AE2",
+                                    description = "Ouvre l'interface AE2 unifiee : Coffres de l'ile, EC, Backpacks, Coffre-fort, Sacks, Inventaire et Forge.",
                                     buttonLabel = { "Ouvrir" },
                                     onPress = {
                                         val mc = Minecraft.getInstance()
@@ -163,6 +173,24 @@ object TrackerScreens {
                                     description = "Met a jour island_chests.json automatiquement a chaque ouverture ou modification d'un coffre sur Private Island.",
                                     getter = { TrackerConfig.data.trackIslandChests },
                                     setter = { TrackerConfig.data.trackIslandChests = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Indexer EC, BP, Vault & Sacs",
+                                    description = "Enregistre automatiquement Ender Chest, Backpacks, Coffre-fort, Forge, Wardrobe et lit les Sacks.",
+                                    getter = { TrackerConfig.data.trackStorages },
+                                    setter = { TrackerConfig.data.trackStorages = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Info(
+                                    title = "Stockages indexes",
+                                    description = "Pages EC/BP/Vault/Forge capturees + entrees de Sacks actives.",
+                                    badgeProvider = {
+                                        val s = storagesRef?.statsSummary()
+                                        if (s == null) "0" else "${s.first} pages | ${s.second} sacks"
+                                    }
                                 )
                             ),
                             ConfigNode.Option(

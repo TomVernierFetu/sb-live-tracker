@@ -21,12 +21,14 @@ class AsyncStateWriter(private val baseDir: Path) {
     private val stateFile: Path = baseDir.resolve("state.json")
     private val menusFile: Path = baseDir.resolve("menus.json")
     private val islandChestsFile: Path = baseDir.resolve("island_chests.json")
+    private val storagesFile: Path = baseDir.resolve("storages.json")
     private val eventsFile: Path = baseDir.resolve("events.jsonl")
 
     private val recentEvents = ArrayDeque<String>(MAX_EVENTS)
     private var lastStateBodyHash: Int = 0
     private var lastMenusHash: Int = 0
     private var lastIslandChestsHash: Int = 0
+    private var lastStoragesHash: Int = 0
     private var initialized = false
 
     private fun ensureDir() {
@@ -94,6 +96,29 @@ class AsyncStateWriter(private val baseDir: Path) {
             runCatching {
                 ensureDir()
                 writeAtomic(islandChestsFile, gson.toJson(snapshot))
+            }
+        }
+    }
+
+    // Charge les stockages joueur sauvegardes (EC, Backpacks, Coffre-fort, Forge, Sacs)
+    fun loadStorages(): PlayerStoragesSnapshot? {
+        if (!Files.exists(storagesFile)) return null
+        return runCatching {
+            val raw = Files.readString(storagesFile, StandardCharsets.UTF_8)
+            gson.fromJson(raw, PlayerStoragesSnapshot::class.java)
+        }.getOrNull()
+    }
+
+    // Sauvegarde de maniere atomique les stockages joueur indexes
+    fun submitStorages(snapshot: PlayerStoragesSnapshot, force: Boolean = false) {
+        val hash = Objects.hash(snapshot.storages.size, snapshot.storages)
+        if (!force && hash == lastStoragesHash) return
+        lastStoragesHash = hash
+
+        executor.execute {
+            runCatching {
+                ensureDir()
+                writeAtomic(storagesFile, gson.toJson(snapshot))
             }
         }
     }
