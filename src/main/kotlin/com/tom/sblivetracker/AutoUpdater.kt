@@ -1,5 +1,6 @@
 package com.tom.sblivetracker
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import net.fabricmc.loader.api.FabricLoader
 import net.fabricmc.loader.api.metadata.ModOrigin
@@ -25,7 +26,6 @@ object AutoUpdater {
     @Volatile
     private var notifiedInGame = false
 
-    // Lance la verification en arriere-plan sans bloquer le demarrage du jeu
     fun checkAsync(onStatus: ((String) -> Unit)? = null) {
         if (!checking.compareAndSet(false, true)) return
         Thread({
@@ -56,31 +56,25 @@ object AutoUpdater {
 
         cleanupOldJars(modsDir, currentJar)
 
-        val releaseJson = fetchJson("https://api.github.com/repos/$REPO/releases/latest") ?: run {
+        val includeBeta = TrackerConfig.isBetaChannel()
+        val channelLabel = if (includeBeta) "Beta" else "Stable"
+        val releasesJson = fetchJson("https://api.github.com/repos/$REPO/releases?per_page=15") ?: run {
             onStatus?.invoke("Impossible de joindre GitHub pour verifier les mises a jour.")
             return
         }
 
-        val root = JsonParser.parseString(releaseJson).asJsonObject
-        val tagName = root.get("tag_name")?.asString ?: return
-        if (compareSemver(tagName, currentVer) <= 0) {
-            onStatus?.invoke("Deja a jour ($currentVer).")
+        val root = selectRelease(releasesJson, includeBeta) ?: run {
+            onStatus?.invoke("Aucune release $channelLabel trouvee.")
             return
         }
 
-        val assets = root.getAsJsonArray("assets") ?: return
-        val asset = assets
-            .map { it.asJsonObject }
-            .firstOrNull { obj ->
-                val name = obj.get("name")?.asString.orEmpty()
-                name.endsWith(".jar") && !name.contains("-sources") && name.contains(MC_TARGET)
-            }
-            ?: assets.map { it.asJsonObject }.firstOrNull { obj ->
-                val name = obj.get("name")?.asString.orEmpty()
-                name.endsWith(".jar") && !name.contains("-sources")
-            }
-            ?: return
+        val tagName = root.get("tag_name")?.asString ?: return
+        if (compareSemver(tagName, currentVer) <= 0) {
+            onStatus?.invoke("Deja a jour ($currentVer | $channelLabel).")
+            return
+        }
 
+        val asset = selectJarAsset(root) ?: return
         val assetName = asset.get("name").asString
         val downloadUrl = asset.get("browser_download_url").asString
         val targetJar = modsDir.resolve(assetName)
@@ -98,19 +92,48 @@ object AutoUpdater {
         }
         downloadedVersion = tagName
         notifiedInGame = false
-        onStatus?.invoke("Mise a jour $tagName telechargee ! Active au prochain lancement.")
+        onStatus?.invoke("Mise a jour $tagName ($channelLabel) telechargee ! Active au prochain lancement.")
+    }
+
+    private fun selectRelease(releasesJson: String, includeBeta: Boolean): JsonObject? {
+        val array = runCatching { JsonParser.parseString(releasesJson).asJsonArray }.getOrNull() ?: return null
+        return array.asSequence()
+            .map { it.asJsonObject }
+            .filter { rel ->
+                val isDraft = rel.get("draft")?.asBoolean ?: false
+                val isPrerelease = rel.get("prerelease")?.asBoolean ?: false
+                val tag = rel.get("tag_name")?.asString.orEmpty()
+                val isBetaTag = isPrerelease || tag.contains("-beta", ignoreCase = true) || tag.contains("-alpha", ignoreCase = true)
+                !isDraft && (includeBeta || !isBetaTag) && selectJarAsset(rel) != null
+            }
+            .maxWithOrNull { a, b ->
+                compareSemver(a.get("tag_name")?.asString.orEmpty(), b.get("tag_name")?.asString.orEmpty())
+            }
+    }
+
+    private fun selectJarAsset(release: JsonObject): JsonObject? {
+        val assets = release.getAsJsonArray("assets") ?: return null
+        val list = assets.map { it.asJsonObject }
+        return list.firstOrNull { obj ->
+            val name = obj.get("name")?.asString.orEmpty()
+            name.endsWith(".jar") && !name.contains("-sources") && name.contains(MC_TARGET)
+        } ?: list.firstOrNull { obj ->
+            val name = obj.get("name")?.asString.orEmpty()
+            name.endsWith(".jar") && !name.contains("-sources")
+        }
     }
 
     private fun cleanupOldJars(modsDir: Path, keepJar: Path) {
         val keepName = keepJar.fileName.toString()
+        val keepVer = keepName.removePrefix("$MOD_ID-").removeSuffix(".jar")
         runCatching {
             Files.list(modsDir).use { stream ->
                 stream.filter { path ->
                     val name = path.fileName.toString()
                     name.startsWith("$MOD_ID-") && name.endsWith(".jar") && name != keepName
                 }.forEach { oldPath ->
-                    // Ne supprime que les versions plus anciennes que celle en cours
-                    if (compareSemver(oldPath.fileName.toString(), keepName) < 0) {
+                    val oldVer = oldPath.fileName.toString().removePrefix("$MOD_ID-").removeSuffix(".jar")
+                    if (compareSemver(oldVer, keepVer) < 0) {
                         runCatching { Files.deleteIfExists(oldPath) }
                     }
                 }
@@ -146,26 +169,44 @@ object AutoUpdater {
         conn.inputStream.use { input: InputStream ->
             Files.copy(input, dest, StandardCopyOption.REPLACE_EXISTING)
         }
-        // Verifie l'en-tete ZIP (PK) pour s'assurer que le fichier est bien un jar valide
         if (Files.size(dest) < 100) return false
         val header = ByteArray(2)
         Files.newInputStream(dest).use { it.read(header) }
         header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
     }.getOrDefault(false)
 
-    private fun parseVersionParts(raw: String): List<Int> {
-        val match = Regex("(\\d+(?:\\.\\d+)*)").find(raw) ?: return listOf(0)
-        return match.groupValues[1].split(".").map { it.toIntOrNull() ?: 0 }
+    private fun parseVersion(raw: String): Pair<List<Int>, String> {
+        val cleaned = raw.trim().substringBefore("+").removePrefix("v").removePrefix("V")
+        val coreStr = cleaned.substringBefore("-")
+        val pre = cleaned.substringAfter("-", "")
+        val nums = coreStr.split(".").map { it.toIntOrNull() ?: 0 }
+        return nums to pre.lowercase()
     }
 
+    // SemVer complet : 1.2.0-beta.1 < 1.2.0-beta.2 < 1.2.0 (stable)
     private fun compareSemver(a: String, b: String): Int {
-        val pa = parseVersionParts(a)
-        val pb = parseVersionParts(b)
+        val (pa, preA) = parseVersion(a)
+        val (pb, preB) = parseVersion(b)
         val len = maxOf(pa.size, pb.size)
         for (i in 0 until len) {
             val va = pa.getOrElse(i) { 0 }
             val vb = pb.getOrElse(i) { 0 }
             if (va != vb) return va.compareTo(vb)
+        }
+        if (preA.isEmpty() && preB.isEmpty()) return 0
+        if (preA.isEmpty()) return 1
+        if (preB.isEmpty()) return -1
+
+        val ta = preA.split(".")
+        val tb = preB.split(".")
+        val preLen = maxOf(ta.size, tb.size)
+        for (i in 0 until preLen) {
+            val sa = ta.getOrElse(i) { "" }
+            val sb = tb.getOrElse(i) { "" }
+            val na = sa.toIntOrNull()
+            val nb = sb.toIntOrNull()
+            val cmp = if (na != null && nb != null) na.compareTo(nb) else sa.compareTo(sb)
+            if (cmp != 0) return cmp
         }
         return 0
     }

@@ -11,7 +11,8 @@ data class TrackerConfigData(
     var pollIntervalSeconds: Int = 2,
     var trackInventory: Boolean = true,
     var trackMenus: Boolean = true,
-    var trackChatEvents: Boolean = true
+    var trackChatEvents: Boolean = true,
+    var updateChannel: String = "stable"
 )
 
 object TrackerConfig {
@@ -43,8 +44,17 @@ object TrackerConfig {
         }
     }
 
+    fun isBetaChannel(): Boolean = data.updateChannel.equals("beta", ignoreCase = true)
+
+    fun toggleUpdateChannel(): String {
+        data.updateChannel = if (isBetaChannel()) "stable" else "beta"
+        save()
+        return data.updateChannel
+    }
+
     fun resetToDefaults() {
-        data = TrackerConfigData()
+        val currentChannel = data.updateChannel
+        data = TrackerConfigData(updateChannel = currentChannel)
         save()
     }
 }
