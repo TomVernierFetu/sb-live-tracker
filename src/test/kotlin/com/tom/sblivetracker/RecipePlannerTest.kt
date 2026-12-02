@@ -151,4 +151,52 @@ class RecipePlannerTest {
         assertTrue(tracker.repoGeneration > genBefore)
         writer.shutdown()
     }
+
+    @Test
+    fun `NEU visual template parser extracts Hypixel ItemModel, SkullOwner profile, and dyed color`() {
+        val rootDir = Files.createTempDirectory("neu-visuals-test")
+        val itemsDir = rootDir.resolve("items")
+        Files.createDirectories(itemsDir)
+
+        Files.writeString(
+            itemsDir.resolve("WITHER_CATALYST.json"),
+            """{"internalname":"WITHER_CATALYST","displayname":"§9Wither Catalyst","itemid":"minecraft:paper","damage":0,"nbttag":"{ExtraAttributes:{id:\"WITHER_CATALYST\"},ItemModel:\"hypixel_skyblock:item/uncategorized/wither_catalyst\",ench:[]}"}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("BONZO_MASK.json"),
+            """{"internalname":"BONZO_MASK","displayname":"§9Bonzo's Mask","itemid":"minecraft:skull","damage":3,"nbttag":"{ExtraAttributes:{id:\"BONZO_MASK\"},ItemModel:\"minecraft:player_head\",SkullOwner:{Id:\"b80a1b6b-0bcd-36eb-8d06-554c5e8e8a92\",Properties:{textures:[0:{Name:\"textures\",Value:\"e30=\"}]}}}"}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("RAMPART_CHESTPLATE.json"),
+            """{"internalname":"RAMPART_CHESTPLATE","displayname":"§9Rampart Chestplate","itemid":"minecraft:leather_chestplate","damage":0,"nbttag":"{ExtraAttributes:{id:\"RAMPART_CHESTPLATE\"},ItemModel:\"minecraft:leather_chestplate\",display:{color:14626310}}"}"""
+        )
+
+        val ioDir = Files.createTempDirectory("neu-visuals-io")
+        val writer = AsyncStateWriter(ioDir)
+        val chat = ChatTracker(writer)
+        val collector = StateCollector(writer, chat)
+        val chests = IslandChestTracker(writer, collector)
+        val storages = StorageTracker(writer)
+        val tracker = RecipeTracker(writer, collector, chests, storages)
+
+        tracker.loadFromDirectory(itemsDir)
+
+        val wither = TextUtils.IconCache.visualTemplateFor("WITHER_CATALYST")
+        assertNotNull(wither)
+        assertEquals("minecraft:paper", wither.mcItemId)
+        assertEquals("hypixel_skyblock:item/uncategorized/wither_catalyst", wither.itemModel)
+        assertTrue(wither.glint)
+
+        val bonzo = TextUtils.IconCache.visualTemplateFor("BONZO_MASK")
+        assertNotNull(bonzo)
+        assertEquals("minecraft:player_head", bonzo.mcItemId)
+        assertEquals("b80a1b6b-0bcd-36eb-8d06-554c5e8e8a92", bonzo.skullUuid)
+        assertEquals("e30=", bonzo.skullTexture)
+
+        val rampart = TextUtils.IconCache.visualTemplateFor("RAMPART_CHESTPLATE")
+        assertNotNull(rampart)
+        assertEquals(14626310, rampart.dyedColor)
+        assertEquals("minecraft:lapis_lazuli", TextUtils.normalizeLegacyItemId("minecraft:dye", 4))
+        writer.shutdown()
+    }
 }

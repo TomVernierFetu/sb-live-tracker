@@ -476,41 +476,14 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             val key = "$keyPrefix$num"
             val updated = pageObj.get("lastUpdate")?.asLong ?: 0L
             val existing = capturedStorages[key]
-            if (existing != null && existing.updatedAtMs >= updated && updated > 0L) continue
-
             val itemsArr = pageObj.getAsJsonArray("items") ?: continue
+            val skipOverwrite = existing != null && existing.updatedAtMs >= updated && updated > 0L
             val parsed = ArrayList<ItemSummary>()
             for ((slotIdx, itemEl) in itemsArr.withIndex()) {
-                if (itemEl == null || itemEl.isJsonNull || !itemEl.isJsonObject) continue
-                val obj = itemEl.asJsonObject
-                val mcId = obj.get("id")?.asString ?: ""
-                val count = obj.get("count")?.asInt ?: 1
-                val comps = obj.getAsJsonObject("components")
-                val sbId = comps?.getAsJsonObject("minecraft:custom_data")?.get("id")?.asString ?: ""
-                val rawName = extractJsonComponentText(comps?.get("minecraft:custom_name"))
-                val cleanName = TextUtils.clean(rawName).ifEmpty {
-                    if (sbId.isNotEmpty()) TextUtils.prettifySkyblockId(sbId) else TextUtils.prettifySkyblockId(mcId.substringAfter(':'))
-                }
-                if (cleanName.isBlank()) continue
-                val loreList = ArrayList<String>()
-                comps?.getAsJsonArray("minecraft:lore")?.let { lArr ->
-                    for (i in 0 until minOf(lArr.size(), 10)) {
-                        val line = TextUtils.clean(extractJsonComponentText(lArr[i]))
-                        if (line.isNotEmpty()) loreList.add(line)
-                    }
-                }
-                val itemSummary = ItemSummary(
-                    slot = slotIdx + 9,
-                    name = cleanName,
-                    skyblockId = sbId,
-                    count = count,
-                    lore = loreList,
-                    mcItemId = mcId
-                )
-                val (gKey, _) = TextUtils.classifyItemGroup(sbId, cleanName, loreList)
-                TextUtils.IconCache.recordFromJson(gKey, obj, writer)
-                parsed.add(itemSummary)
+                val summary = parseAndCacheApiItem(slotIdx, itemEl) ?: continue
+                if (!skipOverwrite) parsed.add(summary)
             }
+            if (skipOverwrite) continue
 
             if (parsed.isNotEmpty() || existing == null) {
                 val title = if (category == StorageCategory.ENDER_CHEST) "Ender Chest ($num)" else "Backpack #$num"
@@ -524,6 +497,38 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                 )
             }
         }
+    }
+
+    private fun parseAndCacheApiItem(slotIdx: Int, itemEl: JsonElement?): ItemSummary? {
+        if (itemEl == null || itemEl.isJsonNull || !itemEl.isJsonObject) return null
+        val obj = itemEl.asJsonObject
+        val mcId = obj.get("id")?.asString ?: ""
+        val count = obj.get("count")?.asInt ?: 1
+        val comps = obj.getAsJsonObject("components")
+        val sbId = comps?.getAsJsonObject("minecraft:custom_data")?.get("id")?.asString ?: ""
+        val rawName = extractJsonComponentText(comps?.get("minecraft:custom_name"))
+        val cleanName = TextUtils.clean(rawName).ifEmpty {
+            if (sbId.isNotEmpty()) TextUtils.prettifySkyblockId(sbId) else TextUtils.prettifySkyblockId(mcId.substringAfter(':'))
+        }
+        if (cleanName.isBlank()) return null
+        val loreList = ArrayList<String>()
+        comps?.getAsJsonArray("minecraft:lore")?.let { lArr ->
+            for (i in 0 until minOf(lArr.size(), 10)) {
+                val line = TextUtils.clean(extractJsonComponentText(lArr[i]))
+                if (line.isNotEmpty()) loreList.add(line)
+            }
+        }
+        val summary = ItemSummary(
+            slot = slotIdx + 9,
+            name = cleanName,
+            skyblockId = sbId,
+            count = count,
+            lore = loreList,
+            mcItemId = mcId
+        )
+        val (gKey, _) = TextUtils.classifyItemGroup(sbId, cleanName, loreList)
+        TextUtils.IconCache.recordFromJson(gKey, obj, writer)
+        return summary
     }
 
     private fun extractJsonComponentText(el: JsonElement?): String {

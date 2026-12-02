@@ -238,6 +238,7 @@ class RecipeTracker(
         val loadedRecipes = LinkedHashMap<String, SkyblockRecipe>()
         val loadedNames = HashMap<String, String>()
         val loadedMcIds = HashMap<String, String>()
+        val loadedVisuals = HashMap<String, NeuVisualTemplate>()
 
         Files.list(itemsDir).use { stream ->
             stream.filter { it.fileName.toString().endsWith(".json") }.forEach { file ->
@@ -248,9 +249,13 @@ class RecipeTracker(
                     val disp = TextUtils.clean(obj.get("displayname")?.asString ?: "")
                         .ifEmpty { TextUtils.prettifySkyblockId(id) }
                     val rawMc = obj.get("itemid")?.asString ?: ""
-                    val mcId = normalizeNeuItemId(rawMc)
+                    val damage = obj.get("damage")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+                    val nbtTag = obj.get("nbttag")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+                    val visual = TextUtils.parseNeuVisualTemplate(rawMc, damage, nbtTag)
+                    val mcId = visual.mcItemId
                     loadedNames[id] = disp
                     if (mcId.isNotEmpty()) loadedMcIds[id] = mcId
+                    loadedVisuals[id] = visual
 
                     parseNeuRecipe(id, disp, mcId, obj)?.let { recipe ->
                         loadedRecipes[id] = recipe
@@ -259,6 +264,7 @@ class RecipeTracker(
             }
         }
 
+        TextUtils.IconCache.registerNeuTemplates(loadedVisuals)
         synchronized(this) {
             recipes.clear()
             recipes.putAll(loadedRecipes)
@@ -355,16 +361,8 @@ class RecipeTracker(
         return rawId to qty
     }
 
-    private fun normalizeNeuItemId(raw: String): String {
-        if (raw.isBlank()) return ""
-        return when (raw) {
-            "minecraft:skull" -> "minecraft:player_head"
-            "minecraft:dye" -> "minecraft:lapis_lazuli"
-            "minecraft:stained_glass" -> "minecraft:glass"
-            "minecraft:stained_glass_pane" -> "minecraft:glass_pane"
-            else -> raw
-        }
-    }
+    private fun normalizeNeuItemId(raw: String): String =
+        TextUtils.normalizeLegacyItemId(raw)
 
     fun allRecipes(): List<SkyblockRecipe> = synchronized(this) { recipes.values.toList() }
 

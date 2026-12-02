@@ -1,6 +1,10 @@
 package com.tom.sblivetracker
 
+import com.google.common.collect.ImmutableMultimap
 import com.google.gson.JsonElement
+import com.mojang.authlib.GameProfile
+import com.mojang.authlib.properties.Property
+import com.mojang.authlib.properties.PropertyMap
 import com.mojang.serialization.JsonOps
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.component.DataComponents
@@ -12,10 +16,29 @@ import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import net.minecraft.world.item.component.CustomData
+import net.minecraft.world.item.component.DyedItemColor
 import net.minecraft.world.item.component.ItemLore
+import net.minecraft.world.item.component.ResolvableProfile
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+data class NeuVisualTemplate(
+    val mcItemId: String,
+    val itemModel: String = "",
+    val skullUuid: String = "",
+    val skullTexture: String = "",
+    val skullSignature: String = "",
+    val dyedColor: Int? = null,
+    val glint: Boolean = false
+)
 
 object TextUtils {
     private val colorCodeRegex = Regex("§.")
+    private val nbtModelRegex = Regex("""ItemModel\s*:\s*"([^"]+)"""")
+    private val nbtSkullValRegex = Regex("""Value\s*:\s*"([A-Za-z0-9+/=]+)"""")
+    private val nbtSkullIdRegex = Regex("""SkullOwner\s*:\s*\{[^}]*?Id\s*:\s*"([0-9a-fA-F-]+)"""")
+    private val nbtSkullSigRegex = Regex("""Signature\s*:\s*"([^"]+)"""")
+    private val nbtColorRegex = Regex("""color\s*:\s*(-?\d+)""")
 
     private val variantSplitIds = setOf(
         "POTION", "RUNE", "PET", "NEW_YEAR_CAKE", "ATTRIBUTE_SHARD", "ABICASE"
@@ -133,6 +156,122 @@ object TextUtils {
         ItemStack.CODEC.parse(staticRegOps, el).result().orElse(null)
     }.getOrNull()
 
+    // Traduit les anciens IDs Minecraft 1.8 (NEU) vers les IDs 26.2 valides
+    fun normalizeLegacyItemId(raw: String, damage: Int = 0): String {
+        if (raw.isBlank()) return ""
+        return when (raw) {
+            "minecraft:skull" -> "minecraft:player_head"
+            "minecraft:dye" -> when (damage) {
+                0 -> "minecraft:ink_sac"
+                1 -> "minecraft:red_dye"
+                2 -> "minecraft:green_dye"
+                3 -> "minecraft:cocoa_beans"
+                4 -> "minecraft:lapis_lazuli"
+                5 -> "minecraft:purple_dye"
+                6 -> "minecraft:cyan_dye"
+                7 -> "minecraft:light_gray_dye"
+                8 -> "minecraft:gray_dye"
+                9 -> "minecraft:pink_dye"
+                10 -> "minecraft:lime_dye"
+                11 -> "minecraft:yellow_dye"
+                12 -> "minecraft:light_blue_dye"
+                13 -> "minecraft:magenta_dye"
+                14 -> "minecraft:orange_dye"
+                15 -> "minecraft:bone_meal"
+                else -> "minecraft:lapis_lazuli"
+            }
+            "minecraft:coal" -> if (damage == 1) "minecraft:charcoal" else "minecraft:coal"
+            "minecraft:stained_glass" -> "minecraft:glass"
+            "minecraft:stained_glass_pane" -> "minecraft:glass_pane"
+            "minecraft:log", "minecraft:log2" -> "minecraft:oak_log"
+            "minecraft:planks" -> "minecraft:oak_planks"
+            "minecraft:wool" -> "minecraft:white_wool"
+            "minecraft:sapling" -> "minecraft:oak_sapling"
+            "minecraft:banner" -> "minecraft:white_banner"
+            "minecraft:reeds" -> "minecraft:sugar_cane"
+            "minecraft:golden_rail" -> "minecraft:powered_rail"
+            "minecraft:boat" -> "minecraft:oak_boat"
+            "minecraft:deadbush" -> "minecraft:dead_bush"
+            else -> raw
+        }
+    }
+
+    // Extrait ItemModel (pack Hypixel), SkullOwner (Base64), couleur cuir et glint depuis un nbttag NEU
+    fun parseNeuVisualTemplate(rawItemId: String, damage: Int, nbtTag: String): NeuVisualTemplate {
+        val baseId = normalizeLegacyItemId(rawItemId, damage)
+        if (nbtTag.isBlank()) return NeuVisualTemplate(mcItemId = baseId)
+
+        val itemModel = nbtModelRegex.find(nbtTag)?.groupValues?.get(1)?.trim().orEmpty()
+        val hasSkull = nbtTag.contains("SkullOwner:")
+        val skullTex = if (hasSkull) nbtSkullValRegex.find(nbtTag)?.groupValues?.get(1)?.trim().orEmpty() else ""
+        val skullId = if (hasSkull) nbtSkullIdRegex.find(nbtTag)?.groupValues?.get(1)?.trim().orEmpty() else ""
+        val skullSig = if (hasSkull) nbtSkullSigRegex.find(nbtTag)?.groupValues?.get(1)?.trim().orEmpty() else ""
+        val dyedColor = nbtColorRegex.find(nbtTag)?.groupValues?.get(1)?.toIntOrNull()
+        val glint = nbtTag.contains("ench:[")
+
+        return NeuVisualTemplate(
+            mcItemId = baseId,
+            itemModel = itemModel,
+            skullUuid = skullId,
+            skullTexture = skullTex,
+            skullSignature = skullSig,
+            dyedColor = dyedColor,
+            glint = glint
+        )
+    }
+
+    private fun buildNeuTemplateStack(skyblockId: String, name: String, tpl: NeuVisualTemplate): ItemStack {
+        val resolvedId = normalizeLegacyItemId(tpl.mcItemId)
+        val baseItem = if (resolvedId.isNotEmpty()) {
+            Identifier.tryParse(resolvedId)?.let { id ->
+                val item = BuiltInRegistries.ITEM.getValue(id)
+                if (item != Items.AIR) item else null
+            }
+        } else {
+            null
+        } ?: fallbackItemFor(skyblockId, name)
+
+        val stack = ItemStack(baseItem)
+        if (tpl.itemModel.isNotEmpty()) {
+            Identifier.tryParse(tpl.itemModel)?.let { modelId ->
+                stack.set(DataComponents.ITEM_MODEL, modelId)
+            }
+        }
+        if (tpl.skullTexture.isNotEmpty()) {
+            val uuid = runCatching {
+                if (tpl.skullUuid.isNotEmpty()) UUID.fromString(tpl.skullUuid)
+                else UUID.nameUUIDFromBytes(skyblockId.toByteArray())
+            }.getOrElse { UUID.nameUUIDFromBytes(skyblockId.toByteArray()) }
+            val prop = if (tpl.skullSignature.isNotEmpty()) {
+                Property("textures", tpl.skullTexture, tpl.skullSignature)
+            } else {
+                Property("textures", tpl.skullTexture)
+            }
+            val propMap = PropertyMap(ImmutableMultimap.of("textures", prop))
+            stack.set(DataComponents.PROFILE, ResolvableProfile.createResolved(GameProfile(uuid, "sb", propMap)))
+        }
+        if (tpl.dyedColor != null) {
+            stack.set(DataComponents.DYED_COLOR, DyedItemColor(tpl.dyedColor))
+        }
+        if (tpl.glint) {
+            stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true)
+        }
+        if (skyblockId.isNotEmpty()) {
+            val tag = CompoundTag()
+            tag.putString("id", skyblockId)
+            CustomData.set(DataComponents.CUSTOM_DATA, stack, tag)
+        }
+        if (name.isNotEmpty()) {
+            stack.set(DataComponents.CUSTOM_NAME, Component.literal(name))
+        }
+        return stack
+    }
+
+    private fun hasRichVisuals(stack: ItemStack): Boolean =
+        stack.has(DataComponents.ITEM_MODEL) ||
+            stack.has(DataComponents.PROFILE) ||
+            stack.has(DataComponents.DYED_COLOR)
+
     // Retourne l'icone live si connue, sinon reconstruit avec CustomData (id SkyBlock) pour activer les packs custom
     fun resolveIconStack(
         groupKey: String,
@@ -142,8 +281,9 @@ object TextUtils {
         liveIcons: Map<String, ItemStack>
     ): ItemStack {
         liveIcons[groupKey]?.let { if (!it.isEmpty) return it }
-        val baseItem = if (mcItemId.isNotEmpty()) {
-            Identifier.tryParse(mcItemId)?.let { id ->
+        val normalized = normalizeLegacyItemId(mcItemId)
+        val baseItem = if (normalized.isNotEmpty()) {
+            Identifier.tryParse(normalized)?.let { id ->
                 val resolved = BuiltInRegistries.ITEM.getValue(id)
                 if (resolved != Items.AIR) resolved else null
             }
@@ -163,10 +303,12 @@ object TextUtils {
         return stack
     }
 
-    // Cache partage et persistant (icons.json) des vraies textures d'items SkyBlock
+    // Cache partage et persistant (icons.json + templates NEU) des vraies textures d'items SkyBlock
     object IconCache {
-        private val liveStacks = java.util.concurrent.ConcurrentHashMap<String, ItemStack>()
-        private val rawJson = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
+        private val liveStacks = ConcurrentHashMap<String, ItemStack>()
+        private val rawJson = ConcurrentHashMap<String, JsonElement>()
+        private val neuTemplates = ConcurrentHashMap<String, NeuVisualTemplate>()
+        private val neuBuiltStacks = ConcurrentHashMap<String, ItemStack>()
 
         fun load(writer: AsyncStateWriter) {
             val loaded = writer.loadIconsJson()
@@ -178,10 +320,22 @@ object TextUtils {
             }
         }
 
+        fun registerNeuTemplates(templates: Map<String, NeuVisualTemplate>) {
+            neuTemplates.clear()
+            neuTemplates.putAll(templates)
+            neuBuiltStacks.clear()
+        }
+
+        fun visualTemplateFor(skyblockId: String): NeuVisualTemplate? =
+            neuTemplates[skyblockId.uppercase()]
+
         fun record(groupKey: String, stack: ItemStack, writer: AsyncStateWriter) {
             if (groupKey.isEmpty() || stack.isEmpty) return
+            val existing = liveStacks[groupKey]
+            val shouldPersist = !rawJson.containsKey(groupKey) ||
+                (hasRichVisuals(stack) && (existing == null || !hasRichVisuals(existing)))
             liveStacks[groupKey] = stack.copyWithCount(1)
-            if (!rawJson.containsKey(groupKey)) {
+            if (shouldPersist) {
                 serializeIconStack(stack)?.let { encoded ->
                     rawJson[groupKey] = encoded
                     writer.submitIconsJson(rawJson)
@@ -190,20 +344,46 @@ object TextUtils {
         }
 
         fun recordFromJson(groupKey: String, el: JsonElement, writer: AsyncStateWriter) {
-            if (groupKey.isEmpty() || rawJson.containsKey(groupKey)) return
+            if (groupKey.isEmpty()) return
             deserializeIconStack(el)?.let { stack ->
                 if (!stack.isEmpty) {
+                    val existing = liveStacks[groupKey]
+                    val shouldPersist = !rawJson.containsKey(groupKey) ||
+                        (hasRichVisuals(stack) && (existing == null || !hasRichVisuals(existing)))
                     liveStacks[groupKey] = stack
-                    serializeIconStack(stack)?.let { cleanJson ->
-                        rawJson[groupKey] = cleanJson
-                        writer.submitIconsJson(rawJson)
+                    if (shouldPersist) {
+                        serializeIconStack(stack)?.let { cleanJson ->
+                            rawJson[groupKey] = cleanJson
+                            writer.submitIconsJson(rawJson)
+                        }
                     }
                 }
             }
         }
 
-        fun resolve(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack =
-            resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
+        fun resolve(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack {
+            val sbUpper = skyblockId.uppercase()
+            val live = liveStacks[groupKey]
+                ?: if (sbUpper.isNotEmpty() && sbUpper !in variantSplitIds && sbUpper != "ENCHANTED_BOOK") liveStacks[sbUpper] else null
+
+            val tplKey = when {
+                sbUpper.isNotEmpty() -> sbUpper
+                groupKey.isNotEmpty() -> groupKey.substringBefore('|').uppercase()
+                else -> ""
+            }
+            val tpl = if (tplKey.isNotEmpty()) neuTemplates[tplKey] else null
+
+            if (live != null && !live.isEmpty && (tpl == null || hasRichVisuals(live))) {
+                return live
+            }
+            if (tpl != null) {
+                val cacheKey = if (tplKey.isNotEmpty()) tplKey else groupKey
+                return neuBuiltStacks.computeIfAbsent(cacheKey) {
+                    buildNeuTemplateStack(tplKey, name, tpl)
+                }
+            }
+            return resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
+        }
     }
 
     private fun fallbackItemFor(skyblockId: String, name: String): Item {
