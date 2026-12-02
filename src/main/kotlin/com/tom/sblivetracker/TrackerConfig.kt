@@ -35,6 +35,8 @@ object TrackerConfig {
             val raw = Files.readString(configPath, StandardCharsets.UTF_8)
             gson.fromJson(raw, TrackerConfigData::class.java)?.let {
                 it.pollIntervalSeconds = it.pollIntervalSeconds.coerceIn(1, 10)
+                val channel: String? = it.updateChannel
+                it.updateChannel = channel ?: "stable"
                 data = it
             }
         }

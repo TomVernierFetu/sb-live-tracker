@@ -77,12 +77,13 @@ class AsyncStateWriter(private val baseDir: Path) {
         }
     }
 
-    // Charge le cache des coffres de l'ile au demarrage s'il existe
+    // Charge le cache des coffres de l'ile au demarrage s'il existe et normalise les champs ajoutes
     fun loadIslandChests(): IslandChestsSnapshot? {
         if (!Files.exists(islandChestsFile)) return null
         return runCatching {
             val raw = Files.readString(islandChestsFile, StandardCharsets.UTF_8)
-            gson.fromJson(raw, IslandChestsSnapshot::class.java)
+            val parsed = gson.fromJson(raw, IslandChestsSnapshot::class.java) ?: return null
+            sanitizeIslandChests(parsed)
         }.getOrNull()
     }
 
@@ -105,8 +106,79 @@ class AsyncStateWriter(private val baseDir: Path) {
         if (!Files.exists(storagesFile)) return null
         return runCatching {
             val raw = Files.readString(storagesFile, StandardCharsets.UTF_8)
-            gson.fromJson(raw, PlayerStoragesSnapshot::class.java)
+            val parsed = gson.fromJson(raw, PlayerStoragesSnapshot::class.java) ?: return null
+            sanitizeStorages(parsed)
         }.getOrNull()
+    }
+
+    @Suppress("USELESS_ELVIS")
+    private fun sanitizeItem(item: ItemSummary): ItemSummary = ItemSummary(
+        slot = item.slot,
+        name = item.name ?: "",
+        skyblockId = item.skyblockId ?: "",
+        count = item.count,
+        lore = item.lore ?: emptyList(),
+        mcItemId = item.mcItemId ?: ""
+    )
+
+    @Suppress("USELESS_ELVIS")
+    private fun sanitizeIslandChests(snap: IslandChestsSnapshot): IslandChestsSnapshot {
+        val cleanChests = LinkedHashMap<String, IslandChestEntry>()
+        (snap.chests ?: emptyMap()).forEach { (k, entry) ->
+            cleanChests[k] = IslandChestEntry(
+                key = entry.key ?: k,
+                x = entry.x,
+                y = entry.y,
+                z = entry.z,
+                x2 = entry.x2,
+                y2 = entry.y2,
+                z2 = entry.z2,
+                chestType = entry.chestType ?: "chest",
+                title = entry.title ?: "Chest",
+                scannedAtMs = entry.scannedAtMs,
+                items = (entry.items ?: emptyList()).map(::sanitizeItem)
+            )
+        }
+        val cleanTotals = (snap.totalsByItem ?: emptyList()).map { t ->
+            IslandItemTotal(
+                groupKey = t.groupKey ?: "",
+                skyblockId = t.skyblockId ?: "",
+                name = t.name ?: "",
+                totalCount = t.totalCount,
+                chests = t.chests ?: emptyList(),
+                sampleLore = t.sampleLore ?: emptyList(),
+                mcItemId = t.mcItemId ?: ""
+            )
+        }
+        return IslandChestsSnapshot(
+            updatedAtMs = snap.updatedAtMs,
+            playerName = snap.playerName ?: "",
+            chestCount = cleanChests.size,
+            totalItems = snap.totalItems,
+            uniqueItemTypes = cleanTotals.size,
+            chests = cleanChests,
+            totalsByItem = cleanTotals
+        )
+    }
+
+    @Suppress("USELESS_ELVIS")
+    private fun sanitizeStorages(snap: PlayerStoragesSnapshot): PlayerStoragesSnapshot {
+        val cleanMap = LinkedHashMap<String, CapturedStorageContainer>()
+        (snap.storages ?: emptyMap()).forEach { (k, c) ->
+            cleanMap[k] = CapturedStorageContainer(
+                key = c.key ?: k,
+                category = c.category ?: StorageCategory.BAGS,
+                label = c.label ?: k,
+                title = c.title ?: k,
+                updatedAtMs = c.updatedAtMs,
+                items = (c.items ?: emptyList()).map(::sanitizeItem)
+            )
+        }
+        return PlayerStoragesSnapshot(
+            updatedAtMs = snap.updatedAtMs,
+            playerName = snap.playerName ?: "",
+            storages = cleanMap
+        )
     }
 
     // Sauvegarde de maniere atomique les stockages joueur indexes
