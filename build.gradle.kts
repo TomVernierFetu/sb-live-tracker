@@ -10,8 +10,15 @@ version = property("mod_version") as String
 
 repositories {
     mavenLocal()
+    exclusiveContent {
+        forRepository {
+            maven("https://raw.githubusercontent.com/TomVernierFetu/sb-core/maven/")
+        }
+        filter {
+            includeGroup("com.tom")
+        }
+    }
     mavenCentral()
-    maven("https://raw.githubusercontent.com/TomVernierFetu/sb-core/maven/")
     maven("https://maven.terraformersmc.com/")
 }
 
