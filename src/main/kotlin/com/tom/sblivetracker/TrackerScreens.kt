@@ -43,14 +43,14 @@ object TrackerScreens {
         repoUrl = "https://github.com/TomVernierFetu/sb-live-tracker",
         configTarget = "sb-live-tracker",
         tips = listOf(
-            "Tape /sbtracker pour ce menu ou /sbtracker config pour aller aux options.",
-            "Sur ton ile (/is), chaque coffre ouvert est indexe en direct dans island_chests.json.",
-            "Tape /sbtracker scan pour voir en rouge les coffres pas encore ouverts, ou /sbtracker find <nom>.",
-            "Utilise /sbtracker status pour voir tes gains de session directement dans le chat."
+            "Type /sbtracker for this menu or /sbtracker config to jump straight to settings.",
+            "Type /sbtracker storage (or /sbtracker chests) to open the unified Storage terminal.",
+            "Type /sbtracker scan on your Private Island to highlight unscanned chests in red.",
+            "Type /sbtracker status to print your live powder & chest session rates in chat."
         ),
         statusProvider = {
-            val state = if (TrackerConfig.data.enabled) "§aActive" else "§cDesactive"
-            "§7Etat : $state"
+            val state = if (TrackerConfig.data.enabled) "§aEnabled" else "§cDisabled"
+            "§7Status: $state"
         },
         onCheckUpdate = { onResult -> AutoUpdater.checkAsync(onResult) }
     )
@@ -65,7 +65,7 @@ object TrackerScreens {
     }
 
     fun createConfigScreen(parent: Screen?): Screen {
-        var updateBadge = AutoUpdater.downloadedVersion?.let { "MAJ $it prete" } ?: currentVersion()
+        var updateBadge = AutoUpdater.downloadedVersion?.let { "Update $it ready" } ?: currentVersion()
 
         val categories = listOf(
             ConfigCategory(
@@ -74,9 +74,9 @@ object TrackerScreens {
                 nodes = listOf(
                     ConfigNode.Option(
                         ConfigOption.Action(
-                            title = "SB Live Tracker Menu Principal",
-                            description = "Ouvre l'ecran d'accueil general avec acces rapide au dossier config/sb-live-tracker et GitHub.",
-                            buttonLabel = { "Ouvrir" },
+                            title = "SB Live Tracker Main Menu",
+                            description = "Open the main home screen with quick shortcuts to config folder, logs and GitHub.",
+                            buttonLabel = { "Open" },
                             onPress = {
                                 val mc = Minecraft.getInstance()
                                 if (parent is ModMainScreen) {
@@ -89,16 +89,16 @@ object TrackerScreens {
                     ),
                     ConfigNode.Option(
                         ConfigOption.Toggle(
-                            title = "Activer SB Live Tracker",
-                            description = "Active ou met en pause la capture de l'etat du joueur vers state.json.",
+                            title = "Enable SB Live Tracker",
+                            description = "Master switch for live player state and storage snapshots.",
                             getter = { TrackerConfig.data.enabled },
                             setter = { TrackerConfig.data.enabled = it }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.IntSlider(
-                            title = "Intervalle de capture (s)",
-                            description = "Frequence de verification des changements d'etat en secondes (dirty-check actif, ecrit uniquement si modifie).",
+                            title = "Capture Interval (s)",
+                            description = "State polling interval in seconds (dirty-check active, writes only when changed).",
                             min = 1,
                             max = 10,
                             defaultValue = 2,
@@ -108,8 +108,8 @@ object TrackerScreens {
                     ),
                     ConfigNode.Option(
                         ConfigOption.Action(
-                            title = "Reinitialiser la config",
-                            description = "Remet les options du tracker a leurs valeurs par defaut.",
+                            title = "Reset Config",
+                            description = "Restore all tracker settings to their default values.",
                             buttonLabel = { "Reset" },
                             onPress = { TrackerConfig.resetToDefaults() }
                         )
@@ -122,29 +122,29 @@ object TrackerScreens {
                 nodes = listOf(
                     ConfigNode.Group(
                         id = "capture",
-                        title = "Donnees capturees",
+                        title = "Captured Data",
                         defaultExpanded = true,
                         children = listOf(
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Capturer l'inventaire",
-                                    description = "Inclut les items d'inventaire (avec IDs SkyBlock) dans state.json.",
+                                    title = "Track Inventory",
+                                    description = "Include player inventory items (with SkyBlock IDs) in state.json.",
                                     getter = { TrackerConfig.data.trackInventory },
                                     setter = { TrackerConfig.data.trackInventory = it }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Capturer les menus SkyBlock",
-                                    description = "Enregistre automatiquement HOTM, Forge, Maxwell, Sacks et Wardrobe dans menus.json a l'ouverture.",
+                                    title = "Track SkyBlock Menus",
+                                    description = "Automatically record HOTM, Forge, Maxwell, Sacks and Wardrobe into menus.json when opened.",
                                     getter = { TrackerConfig.data.trackMenus },
                                     setter = { TrackerConfig.data.trackMenus = it }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Capturer les evenements chat",
-                                    description = "Journalise drops rares, commissions, forge et coffres dans events.jsonl.",
+                                    title = "Track Chat Events",
+                                    description = "Log rare drops, commissions, forge completions and chests into events.jsonl.",
                                     getter = { TrackerConfig.data.trackChatEvents },
                                     setter = { TrackerConfig.data.trackChatEvents = it }
                                 )
@@ -153,14 +153,14 @@ object TrackerScreens {
                     ),
                     ConfigNode.Group(
                         id = "island_chests",
-                        title = "Coffres de l'ile (/is)",
+                        title = "Storage & Island Chests",
                         defaultExpanded = true,
                         children = listOf(
                             ConfigNode.Option(
                                 ConfigOption.Action(
-                                    title = "Terminal Stockage AE2",
-                                    description = "Ouvre l'interface AE2 unifiee : Coffres de l'ile, EC, Backpacks, Coffre-fort, Sacks, Inventaire et Forge.",
-                                    buttonLabel = { "Ouvrir" },
+                                    title = "Open Storage UI",
+                                    description = "Browse all items across Island Chests, Ender Chest, Backpacks, Vault, Sacks, Inventory and Forge.",
+                                    buttonLabel = { "Open" },
                                     onPress = {
                                         val mc = Minecraft.getInstance()
                                         createChestsScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
@@ -169,24 +169,24 @@ object TrackerScreens {
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Indexer les coffres de l'ile",
-                                    description = "Met a jour island_chests.json automatiquement a chaque ouverture ou modification d'un coffre sur Private Island.",
+                                    title = "Index Island Chests (/is)",
+                                    description = "Automatically update island_chests.json whenever you open or modify a chest on Private Island.",
                                     getter = { TrackerConfig.data.trackIslandChests },
                                     setter = { TrackerConfig.data.trackIslandChests = it }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Indexer EC, BP, Vault & Sacs",
-                                    description = "Enregistre automatiquement Ender Chest, Backpacks, Coffre-fort, Forge, Wardrobe et lit les Sacks.",
+                                    title = "Index EC, Backpacks, Vault & Sacks",
+                                    description = "Automatically index Ender Chest, Backpacks, Personal Vault, Forge, Wardrobe and live Sacks.",
                                     getter = { TrackerConfig.data.trackStorages },
                                     setter = { TrackerConfig.data.trackStorages = it }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Info(
-                                    title = "Stockages indexes",
-                                    description = "Pages EC/BP/Vault/Forge capturees + entrees de Sacks actives.",
+                                    title = "Indexed Storage Pages",
+                                    description = "Captured EC/BP/Vault/Forge containers and active Sack entries.",
                                     badgeProvider = {
                                         val s = storagesRef?.statsSummary()
                                         if (s == null) "0" else "${s.first} pages | ${s.second} sacks"
@@ -195,34 +195,34 @@ object TrackerScreens {
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Surlignage 3D (Scan & Find)",
-                                    description = "Surligne en cyan les coffres trouves via /sbtracker find <item>.",
+                                    title = "3D Waypoint & Highlight",
+                                    description = "Draw a 3D waypoint beam and chest highlight when locating items for 30s.",
                                     getter = { TrackerConfig.data.highlightFoundChests },
                                     setter = { TrackerConfig.data.highlightFoundChests = it }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Info(
-                                    title = "Coffres indexes",
-                                    description = "Nombre total de coffres et d'items connus sur votre Private Island.",
+                                    title = "Indexed Island Chests",
+                                    description = "Total chests and items currently indexed on your Private Island.",
                                     badgeProvider = {
                                         val s = islandChestsRef?.summary()
-                                        if (s == null) "0 coffre" else "${s.chestCount} coffres | ${s.totalItems}"
+                                        if (s == null) "0 chests" else "${s.chestCount} chests | ${s.totalItems}"
                                     }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Action(
-                                    title = "Mode Scan Visuel",
-                                    description = "Affiche en rouge les coffres pas encore ouverts sur l'ile et en vert ceux deja indexes.",
-                                    buttonLabel = { if (islandChestsRef?.scanModeEnabled == true) "Actif" else "Inactif" },
+                                    title = "Visual 3D Scan Mode",
+                                    description = "Highlight unscanned chests in red and indexed chests in green on your island.",
+                                    buttonLabel = { if (islandChestsRef?.scanModeEnabled == true) "ON" else "OFF" },
                                     onPress = { islandChestsRef?.toggleScanMode() }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Action(
-                                    title = "Vider le cache des coffres",
-                                    description = "Reinitialise island_chests.json pour refaire un inventaire propre.",
+                                    title = "Clear Island Chest Cache",
+                                    description = "Reset island_chests.json to re-index your island from scratch.",
                                     buttonLabel = { "Reset" },
                                     onPress = { islandChestsRef?.clearCache() }
                                 )
@@ -231,23 +231,23 @@ object TrackerScreens {
                     ),
                     ConfigNode.Group(
                         id = "session",
-                        title = "Session en direct",
+                        title = "Live Session",
                         defaultExpanded = true,
                         children = listOf(
                             ConfigNode.Option(
                                 ConfigOption.Info(
-                                    title = "Activite de session",
-                                    description = "Duree de session et nombre de coffres detectes depuis le lancement ou le dernier reset.",
+                                    title = "Session Activity",
+                                    description = "Session duration and powder chests detected since launch or last reset.",
                                     badgeProvider = {
                                         val s = chatTrackerRef?.sessionSnapshot()
-                                        if (s == null) "0m | 0" else "${s.sessionMinutes}m | ${s.chestsOpened} coffres"
+                                        if (s == null) "0m | 0" else "${s.sessionMinutes}m | ${s.chestsOpened} chests"
                                     }
                                 )
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Action(
-                                    title = "Sauvegarder Snapshot maintenant",
-                                    description = "Force l'ecriture immediate de state.json sans attendre le prochain cycle.",
+                                    title = "Flush Snapshot Now",
+                                    description = "Force an immediate write of state.json without waiting for the next cycle.",
                                     buttonLabel = { "Flush" },
                                     onPress = {
                                         val mc = Minecraft.getInstance()
@@ -257,8 +257,8 @@ object TrackerScreens {
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Action(
-                                    title = "Remettre a zero la session",
-                                    description = "Reinitialise les compteurs de session (coffres, powder/h, duree).",
+                                    title = "Reset Session Counters",
+                                    description = "Reset session duration, chest count and powder/h counters.",
                                     buttonLabel = { "Reset" },
                                     onPress = {
                                         val mc = Minecraft.getInstance()
@@ -273,34 +273,34 @@ object TrackerScreens {
             ),
             ConfigCategory(
                 id = "updates",
-                name = "Mises a jour",
+                name = "Updates",
                 nodes = listOf(
                     ConfigNode.Option(
                         ConfigOption.Info(
-                            title = "Statut de version",
-                            description = "Version actuelle installee sur cette instance Fabric 26.2.",
+                            title = "Version Status",
+                            description = "Currently installed mod version on Fabric 26.2.",
                             badgeProvider = { updateBadge }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.Cycle(
-                            title = "Canal de mise a jour",
-                            description = "Stable : uniquement les versions validees. Beta : recoit aussi les builds de test (-beta) des qu'ils sortent.",
+                            title = "Update Channel",
+                            description = "Stable: validated releases only. Beta: also receives test (-beta) builds.",
                             valueLabel = { if (TrackerConfig.isBetaChannel()) "Beta" else "Stable" },
                             onCycle = { TrackerConfig.toggleUpdateChannel() }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.Action(
-                            title = "Verifier les mises a jour",
-                            description = "Interroge GitHub Releases selon le canal choisi et telecharge la derniere version disponible.",
-                            buttonLabel = { "Verifier" },
+                            title = "Check for Updates",
+                            description = "Check GitHub Releases for the selected channel and download if newer.",
+                            buttonLabel = { "Check" },
                             onPress = {
-                                updateBadge = "Verification..."
+                                updateBadge = "Checking..."
                                 AutoUpdater.checkAsync { msg ->
                                     Minecraft.getInstance().execute {
-                                        updateBadge = AutoUpdater.downloadedVersion?.let { "MAJ $it prete" }
-                                            ?: if (msg.contains("a jour", ignoreCase = true)) "A jour" else "Erreur"
+                                        updateBadge = AutoUpdater.downloadedVersion?.let { "Update $it ready" }
+                                            ?: if (msg.contains("up to date", ignoreCase = true)) "Up to date" else "Error"
                                     }
                                 }
                             }

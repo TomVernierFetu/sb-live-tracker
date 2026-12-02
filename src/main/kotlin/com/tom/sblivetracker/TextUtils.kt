@@ -1,11 +1,17 @@
 package com.tom.sblivetracker
 
+import com.google.gson.JsonElement
+import com.mojang.serialization.JsonOps
+import net.minecraft.core.RegistryAccess
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.nbt.CompoundTag
+import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
+import net.minecraft.world.item.component.CustomData
 import net.minecraft.world.item.component.ItemLore
 
 object TextUtils {
@@ -102,7 +108,32 @@ object TextUtils {
             }
     }
 
-    // Retourne l'icone live si connue, sinon l'item Minecraft par mcItemId ou fallback intelligent par skyblockId
+    private val staticRegOps by lazy {
+        RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY)
+            .createSerializationContext(JsonOps.INSTANCE)
+    }
+
+    // Serialise l'icone d'un ItemStack (sans lore verbeux) pour preserver les textures custom/skulls
+    fun serializeIconStack(stack: ItemStack): JsonElement? = runCatching {
+        if (stack.isEmpty) return null
+        val copy = stack.copyWithCount(1)
+        copy.remove(DataComponents.LORE)
+        ItemStack.CODEC.encodeStart(staticRegOps, copy).result().orElse(null)
+    }.getOrNull()
+
+    // Reconstruit un ItemStack complet depuis JSON (icons.json ou skyblockapi/player_storage.json)
+    fun deserializeIconStack(el: JsonElement?): ItemStack? = runCatching {
+        if (el == null || el.isJsonNull) return null
+        if (el.isJsonObject) {
+            val copy = el.asJsonObject.deepCopy()
+            copy.addProperty("count", 1)
+            copy.getAsJsonObject("components")?.remove("minecraft:lore")
+            return ItemStack.CODEC.parse(staticRegOps, copy).result().orElse(null)
+        }
+        ItemStack.CODEC.parse(staticRegOps, el).result().orElse(null)
+    }.getOrNull()
+
+    // Retourne l'icone live si connue, sinon reconstruit avec CustomData (id SkyBlock) pour activer les packs custom
     fun resolveIconStack(
         groupKey: String,
         skyblockId: String,
@@ -111,13 +142,68 @@ object TextUtils {
         liveIcons: Map<String, ItemStack>
     ): ItemStack {
         liveIcons[groupKey]?.let { if (!it.isEmpty) return it }
-        if (mcItemId.isNotEmpty()) {
+        val baseItem = if (mcItemId.isNotEmpty()) {
             Identifier.tryParse(mcItemId)?.let { id ->
-                val item = BuiltInRegistries.ITEM.getValue(id)
-                if (item != Items.AIR) return ItemStack(item)
+                val resolved = BuiltInRegistries.ITEM.getValue(id)
+                if (resolved != Items.AIR) resolved else null
+            }
+        } else {
+            null
+        } ?: fallbackItemFor(skyblockId, name)
+
+        val stack = ItemStack(baseItem)
+        if (skyblockId.isNotEmpty()) {
+            val tag = CompoundTag()
+            tag.putString("id", skyblockId)
+            CustomData.set(DataComponents.CUSTOM_DATA, stack, tag)
+        }
+        if (name.isNotEmpty()) {
+            stack.set(DataComponents.CUSTOM_NAME, Component.literal(name))
+        }
+        return stack
+    }
+
+    // Cache partage et persistant (icons.json) des vraies textures d'items SkyBlock
+    object IconCache {
+        private val liveStacks = java.util.concurrent.ConcurrentHashMap<String, ItemStack>()
+        private val rawJson = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
+
+        fun load(writer: AsyncStateWriter) {
+            val loaded = writer.loadIconsJson()
+            rawJson.putAll(loaded)
+            for ((key, el) in loaded) {
+                deserializeIconStack(el)?.let { stack ->
+                    if (!stack.isEmpty) liveStacks[key] = stack
+                }
             }
         }
-        return ItemStack(fallbackItemFor(skyblockId, name))
+
+        fun record(groupKey: String, stack: ItemStack, writer: AsyncStateWriter) {
+            if (groupKey.isEmpty() || stack.isEmpty) return
+            liveStacks[groupKey] = stack.copyWithCount(1)
+            if (!rawJson.containsKey(groupKey)) {
+                serializeIconStack(stack)?.let { encoded ->
+                    rawJson[groupKey] = encoded
+                    writer.submitIconsJson(rawJson)
+                }
+            }
+        }
+
+        fun recordFromJson(groupKey: String, el: JsonElement, writer: AsyncStateWriter) {
+            if (groupKey.isEmpty() || rawJson.containsKey(groupKey)) return
+            deserializeIconStack(el)?.let { stack ->
+                if (!stack.isEmpty) {
+                    liveStacks[groupKey] = stack
+                    serializeIconStack(stack)?.let { cleanJson ->
+                        rawJson[groupKey] = cleanJson
+                        writer.submitIconsJson(rawJson)
+                    }
+                }
+            }
+        }
+
+        fun resolve(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack =
+            resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
     }
 
     private fun fallbackItemFor(skyblockId: String, name: String): Item {

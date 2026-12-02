@@ -2,6 +2,8 @@ package com.tom.sblivetracker
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -22,6 +24,7 @@ class AsyncStateWriter(private val baseDir: Path) {
     private val menusFile: Path = baseDir.resolve("menus.json")
     private val islandChestsFile: Path = baseDir.resolve("island_chests.json")
     private val storagesFile: Path = baseDir.resolve("storages.json")
+    private val iconsFile: Path = baseDir.resolve("icons.json")
     private val eventsFile: Path = baseDir.resolve("events.jsonl")
 
     private val recentEvents = ArrayDeque<String>(MAX_EVENTS)
@@ -29,6 +32,7 @@ class AsyncStateWriter(private val baseDir: Path) {
     private var lastMenusHash: Int = 0
     private var lastIslandChestsHash: Int = 0
     private var lastStoragesHash: Int = 0
+    private var lastIconsCount: Int = 0
     private var initialized = false
 
     private fun ensureDir() {
@@ -130,6 +134,37 @@ class AsyncStateWriter(private val baseDir: Path) {
         val parsed = gson.fromJson(raw, PlayerStoragesSnapshot::class.java) ?: return null
         sanitizeStorages(parsed)
     }.getOrNull()
+
+    // Charge le cache d'icones (ItemStack JSON) au demarrage
+    fun loadIconsJson(): Map<String, JsonElement> {
+        if (!Files.exists(iconsFile)) return emptyMap()
+        return runCatching {
+            val raw = Files.readString(iconsFile, StandardCharsets.UTF_8)
+            val obj = JsonParser.parseString(raw).asJsonObject
+            val out = LinkedHashMap<String, JsonElement>()
+            for ((k, v) in obj.entrySet()) {
+                out[k] = v
+            }
+            lastIconsCount = out.size
+            out
+        }.getOrElse {
+            backupCorruptFile(iconsFile)
+            emptyMap()
+        }
+    }
+
+    // Sauvegarde de maniere asynchrone les icones de textures SkyBlock
+    fun submitIconsJson(icons: Map<String, JsonElement>) {
+        if (icons.size == lastIconsCount && icons.isNotEmpty()) return
+        lastIconsCount = icons.size
+        val copy = LinkedHashMap(icons)
+        executor.execute {
+            runCatching {
+                ensureDir()
+                writeAtomic(iconsFile, compactGson.toJson(copy))
+            }
+        }
+    }
 
     private fun backupCorruptFile(file: Path) {
         runCatching {

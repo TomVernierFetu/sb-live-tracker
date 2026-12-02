@@ -139,14 +139,14 @@ class ModMainScreen(
         val rowHelper = grid.createRowHelper(2)
 
         rowHelper.addChild(
-            Button.builder(Component.literal("Configuration...")) {
+            Button.builder(Component.literal("Config...")) {
                 minecraft.gui.setScreen(openConfigScreen(this))
             }.width(BUTTON_WIDTH).build(),
             2
         )
 
         rowHelper.addChild(
-            Button.builder(Component.literal("Ouvrir Config")) {
+            Button.builder(Component.literal("Open Config")) {
                 val cfgRoot = FabricLoader.getInstance().configDir
                 val target = cfgRoot.resolve(meta.configTarget)
                 val toOpen = if (Files.isDirectory(target)) target else cfgRoot
@@ -154,13 +154,13 @@ class ModMainScreen(
             }.width(HALF_BUTTON_WIDTH).build()
         )
         rowHelper.addChild(
-            Button.builder(Component.literal("Ouvrir Logs")) {
+            Button.builder(Component.literal("Open Logs")) {
                 Util.getPlatform().openPath(FabricLoader.getInstance().gameDir.resolve("logs"))
             }.width(HALF_BUTTON_WIDTH).build()
         )
 
         rowHelper.addChild(
-            Button.builder(Component.literal("Code Source")) {
+            Button.builder(Component.literal("Source Code")) {
                 Util.getPlatform().openUri(meta.repoUrl)
             }.width(HALF_BUTTON_WIDTH).build()
         )
@@ -171,13 +171,13 @@ class ModMainScreen(
         )
 
         rowHelper.addChild(
-            Button.builder(Component.literal("Signaler un bug")) {
+            Button.builder(Component.literal("Report Bug")) {
                 Util.getPlatform().openUri("${meta.repoUrl}/issues")
             }.width(HALF_BUTTON_WIDTH).build()
         )
         rowHelper.addChild(
-            Button.builder(Component.literal("Verifier MAJ")) {
-                statusMessage = "Verification des mises a jour..."
+            Button.builder(Component.literal("Check Updates")) {
+                statusMessage = "Checking for updates..."
                 refreshTipText()
                 meta.onCheckUpdate { msg ->
                     minecraft.execute {
@@ -207,7 +207,7 @@ class ModMainScreen(
         footerHelper.addChild(tipText, 2)
 
         footerHelper.addChild(
-            Button.builder(Component.literal("Astuce prec.")) {
+            Button.builder(Component.literal("Prev Tip")) {
                 statusMessage = null
                 if (meta.tips.isNotEmpty()) {
                     tipIndex = (tipIndex - 1 + meta.tips.size) % meta.tips.size
@@ -216,7 +216,7 @@ class ModMainScreen(
             }.width(HALF_BUTTON_WIDTH).build()
         )
         footerHelper.addChild(
-            Button.builder(Component.literal("Astuce suiv.")) {
+            Button.builder(Component.literal("Next Tip")) {
                 statusMessage = null
                 if (meta.tips.isNotEmpty()) {
                     tipIndex = (tipIndex + 1) % meta.tips.size
@@ -236,8 +236,8 @@ class ModMainScreen(
     }
 
     private fun currentFooterComponent(): Component {
-        val text = statusMessage?.let { "§aMAJ : §f$it" }
-            ?: meta.tips.getOrNull(tipIndex)?.let { "§eTip : §f$it" }
+        val text = statusMessage?.let { "§aUpdate: §f$it" }
+            ?: meta.tips.getOrNull(tipIndex)?.let { "§eTip: §f$it" }
             ?: ""
         return Component.literal(text)
     }
@@ -327,8 +327,8 @@ class ModConfigScreen(
             }.bounds(panelX + panelW - 86, panelY + 4, 46, 16).build()
         )
         addRenderableWidget(
-            Button.builder(Component.literal("MAJ")) {
-                setHeaderStatus("Verification...")
+            Button.builder(Component.literal("Update")) {
+                setHeaderStatus("Checking...")
                 meta.onCheckUpdate { msg ->
                     minecraft.execute { setHeaderStatus(msg) }
                 }
@@ -337,7 +337,7 @@ class ModConfigScreen(
 
         val btnY = contentTop + 2
         addRenderableWidget(
-            Button.builder(Component.literal("Rech.")) {
+            Button.builder(Component.literal("Search")) {
                 searchOpen = !searchOpen
                 if (!searchOpen) {
                     searchQuery = ""
@@ -350,9 +350,9 @@ class ModConfigScreen(
         )
 
         val boxW = min(145, max(85, contentW - 50))
-        val box = EditBox(font, contentX + contentW - 42 - boxW, btnY, boxW, 16, Component.literal("Rechercher"))
+        val box = EditBox(font, contentX + contentW - 42 - boxW, btnY, boxW, 16, Component.literal("Search"))
         box.setMaxLength(48)
-        box.setHint(Component.literal("§7Rechercher..."))
+        box.setHint(Component.literal("§7Search..."))
         box.value = searchQuery
         box.setResponder { value ->
             searchQuery = value
@@ -481,7 +481,7 @@ class ModConfigScreen(
         val sectionLabel = if (searchQuery.isBlank()) {
             categories.getOrNull(selectedCategoryIndex)?.name ?: ""
         } else {
-            "Resultats (${rows.size})"
+            "Results (${rows.size})"
         }
         graphics.text(font, sectionLabel, contentX + 8, contentTop + 6, 0xFFE0E0E0.toInt())
 
@@ -565,7 +565,7 @@ class ModConfigScreen(
         }
 
         if (rows.isEmpty()) {
-            graphics.centeredText(font, "Aucune option trouvee.", vx + vw / 2, vy + vh / 2 - 4, 0xFF888899.toInt())
+            graphics.centeredText(font, "No options found.", vx + vw / 2, vy + vh / 2 - 4, 0xFF888899.toInt())
         }
 
         graphics.disableScissor()

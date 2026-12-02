@@ -11,9 +11,12 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.core.BlockPos
 import net.minecraft.gizmos.GizmoStyle
 import net.minecraft.gizmos.Gizmos
+import net.minecraft.gizmos.TextGizmo
 import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.phys.Vec3
+import kotlin.math.sqrt
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.BarrelBlock
 import net.minecraft.world.level.block.ChestBlock
@@ -149,7 +152,6 @@ class IslandChestTracker(
     )
 
     private val chests = LinkedHashMap<String, IslandChestEntry>()
-    private val liveIcons = LinkedHashMap<String, ItemStack>()
     private var latestSnapshot = IslandChestsSnapshot()
     private var pendingTarget: PendingTarget? = null
     private var activeSession: ActiveChestSession? = null
@@ -163,9 +165,11 @@ class IslandChestTracker(
     private var pruneCooldown = 0
 
     private var highlightedFindKeys: Set<String> = emptySet()
+    private var highlightLabel: String = ""
     private var highlightExpireMs: Long = 0L
 
     fun loadExisting() {
+        TextUtils.IconCache.load(writer)
         val loaded = writer.loadIslandChests() ?: return
         chests.clear()
         chests.putAll(loaded.chests)
@@ -291,18 +295,20 @@ class IslandChestTracker(
                 keys.add(ref.key)
             }
         }
-        highlightChests(keys)
+        highlightChests(keys, query.trim())
         return matches
     }
 
-    fun highlightChests(keys: Collection<String>) {
+    fun highlightChests(keys: Collection<String>, label: String = "") {
         highlightedFindKeys = keys.toSet()
+        highlightLabel = label
         highlightExpireMs = if (highlightedFindKeys.isEmpty()) 0L else System.currentTimeMillis() + 30_000L
         chunkScanCooldown = 0
     }
 
     fun clearFindHighlights() {
         highlightedFindKeys = emptySet()
+        highlightLabel = ""
         highlightExpireMs = 0L
     }
 
@@ -338,7 +344,7 @@ class IslandChestTracker(
             val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 10) ?: continue
             if (summary.name == " ") continue
             val (groupKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
-            liveIcons[groupKey] = stack.copyWithCount(1)
+            TextUtils.IconCache.record(groupKey, stack, writer)
             items.add(summary)
         }
 
@@ -477,9 +483,9 @@ class IslandChestTracker(
         }.sortedWith(compareByDescending<GroupedChestItem> { it.totalCount }.thenBy { it.name.lowercase() })
     }
 
-    // Fournit une icone Minecraft fidele (live si le coffre a ete ouvert, sinon par mcItemId / skyblockId)
+    // Fournit une icone Minecraft fidele via IconCache + fallback ressource pack
     fun iconStackFor(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack =
-        TextUtils.resolveIconStack(groupKey, skyblockId, name, mcItemId, liveIcons)
+        TextUtils.IconCache.resolve(groupKey, skyblockId, name, mcItemId)
 
     private fun buildSnapshot(playerName: String): IslandChestsSnapshot {
         val byItemKey = LinkedHashMap<String, MutableList<IslandItemChestRef>>()
@@ -539,23 +545,46 @@ class IslandChestTracker(
         writer.submitIslandChests(latestSnapshot)
     }
 
-    private fun hasActiveFindHighlights(): Boolean =
-        TrackerConfig.data.highlightFoundChests &&
-            highlightedFindKeys.isNotEmpty() &&
-            System.currentTimeMillis() < highlightExpireMs
+    private fun hasActiveFindHighlights(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (highlightedFindKeys.isNotEmpty() && nowMs >= highlightExpireMs) {
+            clearFindHighlights()
+            return false
+        }
+        return TrackerConfig.data.highlightFoundChests && highlightedFindKeys.isNotEmpty()
+    }
 
     private fun renderHighlights(mc: Minecraft) {
         if (!TrackerConfig.data.enabled || !TrackerConfig.data.trackIslandChests) return
         if (!collector.isOnPrivateIsland(mc)) return
-        val showFind = hasActiveFindHighlights()
+        val nowMs = System.currentTimeMillis()
+        val showFind = hasActiveFindHighlights(nowMs)
         if (!scanModeEnabled && !showFind) return
         if (loadedIslandChests.isEmpty()) return
+
+        val remSec = if (showFind) ((highlightExpireMs - nowMs) / 1000L).coerceAtLeast(1L) else 0L
+        val player = mc.player
 
         mc.levelRenderer.collectPerFrameRenderThreadGizmos().use {
             for (chest in loadedIslandChests) {
                 if (showFind && chest.key in highlightedFindKeys) {
+                    val box = chest.boundingBox()
                     val style = GizmoStyle.strokeAndFill(0xFF00E5FF.toInt(), 3.0f, 0x4500E5FF)
-                    Gizmos.cuboid(chest.boundingBox(), style).setAlwaysOnTop()
+                    Gizmos.cuboid(box, style).setAlwaysOnTop()
+
+                    // Faisceau vertical et waypoint flottant temporaire au-dessus du coffre cible
+                    val cx = box.center.x
+                    val cz = box.center.z
+                    val beam = AABB(cx - 0.14, box.maxY, cz - 0.14, cx + 0.14, box.maxY + 22.0, cz + 0.14)
+                    Gizmos.cuboid(beam, GizmoStyle.fill(0x5500E5FF)).setAlwaysOnTop()
+
+                    val dist = if (player != null) sqrt(player.distanceToSqr(cx, box.center.y, cz)).toInt() else 0
+                    val baseName = highlightLabel.ifEmpty { "[${chest.primary.x}, ${chest.primary.y}, ${chest.primary.z}]" }
+                    val wpText = "$baseName (${dist}m | ${remSec}s)"
+                    Gizmos.billboardText(
+                        wpText,
+                        Vec3(cx, box.maxY + 1.25, cz),
+                        TextGizmo.Style.forColorAndCentered(0xFF55FFFF.toInt()).withScale(1.1f)
+                    ).setAlwaysOnTop()
                     continue
                 }
                 if (scanModeEnabled) {
@@ -582,9 +611,9 @@ class IslandChestTracker(
         val scannedVisible = loadedIslandChests.count { chests.containsKey(it.key) }
         val remaining = totalVisible - scannedVisible
         val label = if (remaining == 0) {
-            "§aScan Ile : $scannedVisible / $totalVisible coffres (100%)"
+            "§aIsland Scan: $scannedVisible / $totalVisible chests (100%)"
         } else {
-            "§eScan Ile : §a$scannedVisible§7 / §f$totalVisible §7(§c$remaining restants§7)"
+            "§eIsland Scan: §a$scannedVisible§7 / §f$totalVisible §7(§c$remaining left§7)"
         }
 
         val font = mc.font

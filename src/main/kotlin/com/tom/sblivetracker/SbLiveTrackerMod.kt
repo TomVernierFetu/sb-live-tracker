@@ -84,7 +84,7 @@ object SbLiveTrackerMod : ClientModInitializer {
             collector.onWorldJoin()
             AutoUpdater.consumePendingNotification()?.let { ver ->
                 mc.gui.hud.chat.addClientSystemMessage(
-                    Component.literal("§a[SB Tracker]§f Mise a jour $ver telechargee ! Active au prochain lancement.")
+                    Component.literal("§a[SB Tracker]§f Update $ver downloaded! Active on next launch.")
                 )
             }
         }
@@ -114,7 +114,7 @@ object SbLiveTrackerMod : ClientModInitializer {
                         }
                         ctx.source.sendFeedback(
                             Component.literal(
-                                "§a[SB Tracker]§f Session ${s.sessionMinutes}m | Coffres: §e${s.chestsOpened}§f | " +
+                                "§a[SB Tracker]§f Session ${s.sessionMinutes}m | Chests: §e${s.chestsOpened}§f | " +
                                     "Gemstone: §d+${s.gemstonePowderGained}§f (${s.gemstonePerHour}/h) | " +
                                     "Mithril: §2+${s.mithrilPowderGained}§f (${s.mithrilPerHour}/h)$glaciteSuffix"
                             )
@@ -123,21 +123,21 @@ object SbLiveTrackerMod : ClientModInitializer {
                     })
                     .then(ClientCommands.literal("flush").executes { ctx ->
                         collector.onTick(ctx.source.client, force = true)
-                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Snapshot sauvegarde dans config/sb-live-tracker/state.json"))
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Snapshot saved to config/sb-live-tracker/state.json"))
                         1
                     })
                     .then(ClientCommands.literal("reset").executes { ctx ->
                         chatTracker.resetSession()
                         collector.onTick(ctx.source.client, force = true)
-                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Compteurs de session remis a zero."))
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Session counters reset."))
                         1
                     })
                     .then(ClientCommands.literal("scan").executes { ctx ->
                         val active = islandChests.toggleScanMode()
                         val msg = if (active) {
-                            "§a[SB Tracker]§f Mode Scan §aACTIVE§f : §cRouge§f = a ouvrir, §aVert§f = deja indexe."
+                            "§a[SB Tracker]§f 3D Scan §aENABLED§f: §cRed§f = unscanned, §aGreen§f = indexed."
                         } else {
-                            "§a[SB Tracker]§f Mode Scan §cdesactive§f."
+                            "§a[SB Tracker]§f 3D Scan §cdisabled§f."
                         }
                         ctx.source.sendFeedback(Component.literal(msg))
                         1
@@ -152,7 +152,7 @@ object SbLiveTrackerMod : ClientModInitializer {
                                 val s = islandChests.summary()
                                 ctx.source.sendFeedback(
                                     Component.literal(
-                                        "§a[SB Tracker]§f Ile : §e${s.chestCount}§f coffres | §b${s.totalItems}§f items (§7${s.uniqueItemTypes} types§f)"
+                                        "§a[SB Tracker]§f Island: §e${s.chestCount}§f chests | §b${s.totalItems}§f items (§7${s.uniqueItemTypes} types§f)"
                                     )
                                 )
                                 s.totalsByItem.take(5).forEach { item ->
@@ -185,15 +185,16 @@ object SbLiveTrackerMod : ClientModInitializer {
                                             it.name.lowercase().contains(q) || it.skyblockId.lowercase().contains(q)
                                         }
                                         val chestKeys = matches.flatMap { it.islandChestKeys }.distinct()
-                                        islandChests.highlightChests(chestKeys)
+                                        val wpLabel = matches.firstOrNull()?.name ?: query.trim()
+                                        islandChests.highlightChests(chestKeys, wpLabel)
                                         if (matches.isEmpty()) {
                                             ctx.source.sendFeedback(
-                                                Component.literal("§a[SB Tracker]§f Aucun item trouve pour §e$query§f dans tout ton stockage.")
+                                                Component.literal("§a[SB Tracker]§f No items found for §e$query§f across indexed storage.")
                                             )
                                         } else {
-                                            val suffix = if (chestKeys.isNotEmpty()) " (coffres ile surlignes 30s)" else ""
+                                            val suffix = if (chestKeys.isNotEmpty()) " (waypoint active for 30s)" else ""
                                             ctx.source.sendFeedback(
-                                                Component.literal("§a[SB Tracker]§f Resultats globaux pour §b$query§f$suffix :")
+                                                Component.literal("§a[SB Tracker]§f Results for §b$query§f$suffix:")
                                             )
                                             matches.take(8).forEach { item ->
                                                 val locs = item.sources.take(3).joinToString(", ") {
@@ -210,12 +211,12 @@ object SbLiveTrackerMod : ClientModInitializer {
                     )
                     .then(ClientCommands.literal("clearfind").executes { ctx ->
                         islandChests.clearFindHighlights()
-                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Surlignage /find efface."))
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Waypoints cleared."))
                         1
                     })
                     .then(ClientCommands.literal("update").executes { ctx ->
                         val mc = ctx.source.client
-                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Verification des mises a jour..."))
+                        ctx.source.sendFeedback(Component.literal("§a[SB Tracker]§f Checking for updates..."))
                         AutoUpdater.checkAsync { msg ->
                             mc.execute {
                                 mc.gui.hud.chat.addClientSystemMessage(Component.literal("§a[SB Tracker]§f $msg"))

@@ -69,7 +69,7 @@ object AutoUpdater {
 
         val candidate = findTargetRelease(includeBeta, currentVer, onStatus) ?: return
         if (compareSemver(candidate.tagName, currentVer) <= 0) {
-            onStatus?.invoke("Deja a jour ($currentVer | $channelLabel).")
+            onStatus?.invoke("Already up to date ($currentVer | $channelLabel).")
             return
         }
 
@@ -78,7 +78,7 @@ object AutoUpdater {
 
         if (!downloadFile(candidate.downloadUrl, tmpJar)) {
             runCatching { Files.deleteIfExists(tmpJar) }
-            onStatus?.invoke("Echec du telechargement de ${candidate.tagName}.")
+            onStatus?.invoke("Failed to download ${candidate.tagName}.")
             return
         }
 
@@ -88,7 +88,7 @@ object AutoUpdater {
         }
         downloadedVersion = candidate.tagName
         notifiedInGame = false
-        onStatus?.invoke("Mise a jour ${candidate.tagName} ($channelLabel) telechargee ! Active au prochain lancement.")
+        onStatus?.invoke("Update ${candidate.tagName} ($channelLabel) downloaded! Active on next launch.")
     }
 
     private fun toCandidate(rel: JsonObject): ReleaseCandidate? {
@@ -146,11 +146,11 @@ object AutoUpdater {
         }
 
         if (!anyNetworkSuccess) {
-            onStatus?.invoke("Impossible de joindre GitHub pour verifier les mises a jour.")
+            onStatus?.invoke("Could not reach GitHub to check for updates.")
             return null
         }
         if (best == null) {
-            onStatus?.invoke("Aucune release $channelLabel trouvee.")
+            onStatus?.invoke("No $channelLabel release found.")
             return null
         }
         return best

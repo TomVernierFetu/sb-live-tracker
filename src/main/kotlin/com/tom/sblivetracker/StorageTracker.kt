@@ -19,22 +19,22 @@ enum class StorageCategory(
     val badgeColor: String,
     val filterGroup: StorageFilterGroup
 ) {
-    ISLAND("Ile", "§b", StorageFilterGroup.ISLAND),
-    INVENTORY("Inventaire", "§f", StorageFilterGroup.INVENTORY),
+    ISLAND("Island", "§b", StorageFilterGroup.ISLAND),
+    INVENTORY("Inventory", "§f", StorageFilterGroup.INVENTORY),
     ENDER_CHEST("Ender Chest", "§d", StorageFilterGroup.PLAYER_STORAGE),
     BACKPACK("Backpack", "§6", StorageFilterGroup.PLAYER_STORAGE),
-    PERSONAL_VAULT("Coffre-fort", "§e", StorageFilterGroup.PLAYER_STORAGE),
+    PERSONAL_VAULT("Personal Vault", "§e", StorageFilterGroup.PLAYER_STORAGE),
     SACKS("Sacks", "§a", StorageFilterGroup.SACKS),
-    BAGS("Forge & Sacs", "§3", StorageFilterGroup.BAGS)
+    BAGS("Forge & Bags", "§3", StorageFilterGroup.BAGS)
 }
 
 enum class StorageFilterGroup(val label: String) {
-    ALL("Tout"),
-    ISLAND("Ile (/is)"),
+    ALL("All"),
+    ISLAND("Island"),
     PLAYER_STORAGE("EC/BP/Vault"),
     SACKS("Sacks"),
-    INVENTORY("Inventaire"),
-    BAGS("Forge & Sacs")
+    INVENTORY("Inventory"),
+    BAGS("Forge & Bags")
 }
 
 data class CapturedStorageContainer(
@@ -99,7 +99,6 @@ class StorageTracker(private val writer: AsyncStateWriter) {
 
     private val sbApiDir: Path = FabricLoader.getInstance().configDir.resolve("skyblockapi")
     private val capturedStorages = LinkedHashMap<String, CapturedStorageContainer>()
-    private val liveIcons = LinkedHashMap<String, ItemStack>()
     private var activeSession: ActiveStorageSession? = null
 
     private var sacksCache: List<SackEntry> = emptyList()
@@ -158,14 +157,9 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         }
     }
 
-    // Retourne l'icone live si connue, sinon fallback mcItemId / skyblockId
-    fun iconStackFor(
-        item: UnifiedStorageItem,
-        islandChests: IslandChestTracker
-    ): ItemStack {
-        liveIcons[item.groupKey]?.let { if (!it.isEmpty) return it }
-        return islandChests.iconStackFor(item.groupKey, item.skyblockId, item.name, item.mcItemId)
-    }
+    // Retourne l'icone live si connue, sinon fallback CustomData + ressource pack
+    fun iconStackFor(item: UnifiedStorageItem): ItemStack =
+        TextUtils.IconCache.resolve(item.groupKey, item.skyblockId, item.name, item.mcItemId)
 
     // Construit le catalogue unifie de toutes les ressources du joueur toutes sources confondues
     fun buildUnifiedCatalog(mc: Minecraft, islandChests: IslandChestTracker): List<UnifiedStorageItem> {
@@ -202,7 +196,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                     it.groupKey,
                     StorageSourceRef(
                         category = StorageCategory.ISLAND,
-                        sourceLabel = "Ile [${chest.x}, ${chest.y}, ${chest.z}]",
+                        sourceLabel = "Island [${chest.x}, ${chest.y}, ${chest.z}]",
                         detailText = chestLabel,
                         count = it.totalCount,
                         chestKey = chest.key
@@ -221,7 +215,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                 if (TextUtils.isHypixelGuiFiller(slot, stack, sum.name, sum.skyblockId)) continue
                 if (sum.skyblockId == "SKYBLOCK_MENU") continue
                 val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
-                liveIcons[gKey] = stack.copyWithCount(1)
+                TextUtils.IconCache.record(gKey, stack, writer)
                 registerItemMeta(gKey, sum.skyblockId, dispName, sum.mcItemId, sum.lore)
                 invGrouped.getOrPut(gKey) { ArrayList() }.add(sum)
                 invFirstSlot.putIfAbsent(gKey, slot)
@@ -233,7 +227,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                     gKey,
                     StorageSourceRef(
                         category = StorageCategory.INVENTORY,
-                        sourceLabel = "Inventaire ($detail)",
+                        sourceLabel = "Inventory ($detail)",
                         detailText = if (list.size > 1) "${list.size} slots" else detail,
                         count = list.sumOf { it.count }
                     )
@@ -241,22 +235,22 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             }
 
             val equipSlots = listOf(
-                EquipmentSlot.HEAD to "Casque",
-                EquipmentSlot.CHEST to "Plastron",
-                EquipmentSlot.LEGS to "Jambieres",
-                EquipmentSlot.FEET to "Bottes"
+                EquipmentSlot.HEAD to "Helmet",
+                EquipmentSlot.CHEST to "Chestplate",
+                EquipmentSlot.LEGS to "Leggings",
+                EquipmentSlot.FEET to "Boots"
             )
             for ((eqSlot, eqName) in equipSlots) {
                 val stack = player.getItemBySlot(eqSlot)
                 val sum = TextUtils.summarizeStack(0, stack, maxLoreLines = 10) ?: continue
                 val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
-                liveIcons[gKey] = stack.copyWithCount(1)
+                TextUtils.IconCache.record(gKey, stack, writer)
                 registerItemMeta(gKey, sum.skyblockId, dispName, sum.mcItemId, sum.lore)
                 addSource(
                     gKey,
                     StorageSourceRef(
                         category = StorageCategory.INVENTORY,
-                        sourceLabel = "Equipe ($eqName)",
+                        sourceLabel = "Equipped ($eqName)",
                         detailText = eqName,
                         count = sum.count
                     )
@@ -300,7 +294,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                 StorageSourceRef(
                     category = StorageCategory.SACKS,
                     sourceLabel = "Sacks",
-                    detailText = "Sacks SkyBlock (direct)",
+                    detailText = "SkyBlock Sacks (live)",
                     count = sack.amount
                 )
             )
@@ -345,7 +339,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         if (lower.startsWith("personal vault")) {
             val page = pageNumRegex.find(lower)?.groupValues?.get(1)
             val key = if (page != null) "personal_vault_$page" else "personal_vault"
-            val label = if (page != null) "Coffre-fort $page" else "Coffre-fort"
+            val label = if (page != null) "Vault $page" else "Personal Vault"
             return Triple(key, StorageCategory.PERSONAL_VAULT, label)
         }
         if (lower.startsWith("wardrobe")) {
@@ -392,7 +386,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             if (TextUtils.isHypixelGuiFiller(i, stack, cleanName, sbId)) continue
             val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 10) ?: continue
             val (gKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
-            liveIcons[gKey] = stack.copyWithCount(1)
+            TextUtils.IconCache.record(gKey, stack, writer)
             items.add(summary)
         }
 
@@ -505,16 +499,17 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                         if (line.isNotEmpty()) loreList.add(line)
                     }
                 }
-                parsed.add(
-                    ItemSummary(
-                        slot = slotIdx + 9,
-                        name = cleanName,
-                        skyblockId = sbId,
-                        count = count,
-                        lore = loreList,
-                        mcItemId = mcId
-                    )
+                val itemSummary = ItemSummary(
+                    slot = slotIdx + 9,
+                    name = cleanName,
+                    skyblockId = sbId,
+                    count = count,
+                    lore = loreList,
+                    mcItemId = mcId
                 )
+                val (gKey, _) = TextUtils.classifyItemGroup(sbId, cleanName, loreList)
+                TextUtils.IconCache.recordFromJson(gKey, obj, writer)
+                parsed.add(itemSummary)
             }
 
             if (parsed.isNotEmpty() || existing == null) {
